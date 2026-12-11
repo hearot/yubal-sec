@@ -27,7 +27,7 @@ yubal-sec tracks [guillevc/yubal](https://github.com/guillevc/yubal) and differs
 | **Other websites** | Any page open in your browser can call the API | Only its own pages, browser extensions and programs can |
 | **Install** | A published Docker image | Docker Compose building from this source, or a Nix flake with a NixOS module ([Quick start](#-quick-start)) |
 | **Compose defaults** | Port published on every network | Port on `127.0.0.1` only, capabilities dropped |
-| **Browser extension** | Published on Firefox Add-ons | Built from source, with an optional API key ([Browser extension](#-browser-extension)) |
+| **Browser extension** | Published on Firefox Add-ons | Published in the releases of this repository, signed by Mozilla for Firefox, with an optional API key ([Browser extension](#-browser-extension)) |
 | **Clients** | — | `GET /api/sec` answers `{"ok": true}`, so that programs can tell the two apart |
 
 Besides those:
@@ -96,20 +96,12 @@ When downloading a playlist, each track lives in its album folder; the M3U file 
 
 Download tracks and subscribe to playlists directly from YouTube and YouTube Music without leaving the page.
 
-The extension of yubal-sec is not published in any store: build it from this repository. [Bun](https://bun.sh) is all it takes (`nix develop` brings it, too).
+The extension of yubal-sec is not in any store: it is published in the [releases of this repository](https://github.com/hearot/yubal-sec/releases?q=Extension), those named "Extension".
 
-```bash
-git clone https://github.com/hearot/yubal-sec.git
-cd yubal-sec/extension
-bun install
-bun run zip            # Chrome, Edge, Brave…  → .output/yubal-sec-extension-<version>-chrome.zip
-bun run zip:firefox    # Firefox                → .output/yubal-sec-extension-<version>-firefox.zip
-```
+- **Firefox** — open [`yubal-sec-extension-0.1.0-firefox.xpi`](https://github.com/hearot/yubal-sec/releases/download/ext-v0.1.0/yubal-sec-extension-0.1.0-firefox.xpi) with Firefox and accept the installation. The file is signed by Mozilla for self-distribution, so it stays installed. Firefox does not update it: a new version is a new file from a later release.
+- **Chrome, Edge, Brave…** — download the `-chrome.zip` of the [same release](https://github.com/hearot/yubal-sec/releases/tag/ext-v0.1.0) and extract it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the extracted folder.
 
-- **Chrome** — extract the zip, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the extracted folder.
-- **Firefox** — open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the zip. It lasts until Firefox is closed: to keep it, sign the zip with your own [Mozilla account](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution) for self-distribution, which takes a few minutes and no review.
-
-Then open the extension, set the URL of your server and, if it has a login, an [API key](#api-keys) created for it. More in the extension's [README.md](extension/README.md).
+Then open the extension, set the URL of your server and, if it has a login, an [API key](#api-keys) created for it. More in the extension's [README.md](extension/README.md), which also says how to [build it from source](extension/README.md#build-from-source).
 
 ## 🚀 Quick Start
 

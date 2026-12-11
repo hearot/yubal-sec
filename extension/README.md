@@ -14,24 +14,28 @@ It is the extension of [yubal](https://github.com/guillevc/yubal), by Guillermo 
 
 ## Install
 
-It is not published in any store: [build it](#build-from-source), then load it.
+It is not in any store: it is published in the [releases of yubal-sec](https://github.com/hearot/yubal-sec/releases?q=Extension), those named "Extension".
+
+### Firefox
+
+1. Open [`yubal-sec-extension-0.1.0-firefox.xpi`](https://github.com/hearot/yubal-sec/releases/download/ext-v0.1.0/yubal-sec-extension-0.1.0-firefox.xpi) with Firefox
+2. Accept the installation
+
+The file is signed by Mozilla for [self-distribution](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution), so it stays installed. Firefox does not update it: a new version is a new file from a later release.
+
+> [!NOTE]
+> Its add-on ID, `yubal-sec@hearot.github.io`, is not the one of yubal's add-on: the two can be installed side by side.
+
+To try a build of your own, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...** and select `.output/yubal-sec-extension-<version>-firefox.zip`: it is removed when Firefox is closed.
 
 ### Chrome
 
-1. Extract `.output/yubal-sec-extension-<version>-chrome.zip`
+1. Download the `-chrome.zip` of the [release](https://github.com/hearot/yubal-sec/releases/tag/ext-v0.1.0) and extract it (or extract `.output/yubal-sec-extension-<version>-chrome.zip` of your own build)
 2. Open `chrome://extensions/`
 3. Enable **Developer mode** (toggle in the top right)
 4. Click **Load unpacked** and select the extracted folder
 
 See [Chrome's documentation](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) for more details.
-
-### Firefox
-
-1. Open `about:debugging#/runtime/this-firefox`
-2. Click **Load Temporary Add-on...** and select `.output/yubal-sec-extension-<version>-firefox.zip`
-
-> [!NOTE]
-> Temporary add-ons are removed when Firefox is closed. To keep it, sign the zip with your own Mozilla account for [self-distribution](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution). Its add-on ID, `yubal-sec@hearot.github.io`, is not the one of yubal's add-on: the two can be installed side by side.
 
 ## Servers with a login
 
