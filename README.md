@@ -1,24 +1,44 @@
 <div align="center">
 
-# yubal
+<img src="./docs/logo.svg" alt="" width="128" height="128">
 
-Self-hosted YouTube Music downloader. Paste a link, get a tagged, organized library.
+<h1>yubal-sec</h1>
 
-Scheduled sync. Smart deduplication. Media server ready. Browser extension included.
+**A fork of yubal, the self-hosted YouTube Music downloader, with a login, API keys and Nix.**
 
-[![CI](https://github.com/guillevc/yubal/actions/workflows/ci.yaml/badge.svg)](https://github.com/guillevc/yubal/actions/workflows/ci.yaml)
-[![Release](https://img.shields.io/github/v/release/guillevc/yubal)](https://github.com/guillevc/yubal/releases)
-[![Firefox Add-on](https://img.shields.io/amo/v/yubal?label=firefox%20add-on&logo=firefox&logoColor=white&color=orange)](https://addons.mozilla.org/firefox/addon/yubal/)
-[![Chrome Extension](https://img.shields.io/github/v/release/guillevc/yubal?filter=ext-v*&label=chrome%20extension&logo=googlechrome&logoColor=white&color=orange)](https://github.com/guillevc/yubal/releases?q=🧩)
-[![Docker](https://img.shields.io/badge/ghcr.io-blue?logo=docker&logoColor=white)](https://ghcr.io/guillevc/yubal)
+[![Fork of guillevc/yubal](https://img.shields.io/badge/fork_of-guillevc%2Fyubal-8b7ec8?style=flat-square&logo=github)](https://github.com/guillevc/yubal) [![Nix flake](https://img.shields.io/badge/nix-flake-8b7ec8?style=flat-square&logo=nixos&logoColor=white)](#%EF%B8%8F-nix) [![License: MIT](https://img.shields.io/badge/license-MIT-8b7ec8?style=flat-square)](./LICENSE)
 
-<picture>
-  <img src="docs/demo.gif" alt="yubal demo" width="75%">
-</picture>
+[Differences](#-differences-from-yubal) · [Quick start](#-quick-start) · [Authentication](#-authentication) · [Configuration](#%EF%B8%8F-configuration) · [Browser extension](#-browser-extension)
 
 </div>
 
-<br/>
+Paste a YouTube Music link, get a tagged, organized library: scheduled sync, smart deduplication, media server ready, browser extension included.
+
+> [!NOTE]
+> **This is a fork.** yubal was created by **Guillermo Alfonso Varela Chouciño** ([@guillevc](https://github.com/guillevc)), its original author: the project lives at [guillevc/yubal](https://github.com/guillevc/yubal). yubal-sec is maintained by [@hearot](https://github.com/hearot), follows it closely, and is not affiliated with it.
+
+## 🔀 Differences from yubal
+
+yubal-sec tracks [guillevc/yubal](https://github.com/guillevc/yubal) and differs from it in this:
+
+| | yubal | yubal-sec |
+| --- | --- | --- |
+| **Access** | Whoever reaches the port can use it | A password for people and API keys for programs; closed until configured ([Authentication](#-authentication)) |
+| **Other websites** | Any page open in your browser can call the API | Only its own pages, browser extensions and programs can |
+| **Install** | A published Docker image | Docker Compose building from this source, or a Nix flake with a NixOS module ([Quick start](#-quick-start)) |
+| **Compose defaults** | Port published on every network | Port on `127.0.0.1` only, capabilities dropped |
+| **Browser extension** | Published on Firefox Add-ons | Built from source, with an optional API key ([Browser extension](#-browser-extension)) |
+| **Clients** | — | `GET /api/sec` answers `{"ok": true}`, so that programs can tell the two apart |
+
+Besides those:
+
+- **Hardening** — the cookies file is written atomically and readable by its owner only, uploads are size-limited and checked to really be a cookies file, only real YouTube links are accepted, and no artist or album name (`..`, for instance) can make a file land outside the library
+- **Sturdier downloads** — one odd track (no artist, no duration, a lyrics server answering garbage) no longer fails the whole job, an album with an unavailable track keeps its track numbers and year, and a download cancelled halfway leaves no untagged file behind
+- **Bug fixes** — in the job queue (cancelling a job that is about to start, timeouts overlapping with the next job), the scheduler (it no longer stops after a failed run), live logs, and the cookies uploaded while it is running (`HttpOnly` ones included)
+
+The library it writes is the same: the two can be swapped over the same `data` and `config` folders. With [`YUBAL_AUTH=off`](#without-a-login) it accepts the clients of yubal as they are. The [Telegram bot](https://github.com/hearot/yubal-telegram-bot) works with both.
+
+Bugs of yubal itself are best reported to the [original project](https://github.com/guillevc/yubal/issues) — after checking that they are not due to what this fork changes, which its author knows nothing about.
 
 ## 📖 How It Works
 
@@ -76,19 +96,64 @@ When downloading a playlist, each track lives in its album folder; the M3U file 
 
 Download tracks and subscribe to playlists directly from YouTube and YouTube Music without leaving the page.
 
-<p>
-  <img src="https://raw.githubusercontent.com/guillevc/yubal/refs/heads/master/extension/docs/images/extension-track.png" alt="Track view" width="32%">
-  <img src="https://raw.githubusercontent.com/guillevc/yubal/refs/heads/master/extension/docs/images/extension-playlist.png" alt="Playlist view" width="32%">
-  <img src="https://raw.githubusercontent.com/guillevc/yubal/refs/heads/master/extension/docs/images/extension-settings.png" alt="Settings view" width="32%">
-</p>
-<p>
-  <a href="https://addons.mozilla.org/addon/yubal/"><img src="https://img.shields.io/badge/Firefox-get_add--on-FF7139?logo=firefox&logoColor=white&style=for-the-badge" alt="Get the add-on for Firefox"></a>
-  <a href="https://github.com/guillevc/yubal/releases?q=🧩"><img src="https://img.shields.io/badge/Chrome-manual_install-4285F4?logo=googlechrome&logoColor=white&style=for-the-badge" alt="Chrome manual install"></a>
-</p>
+The extension of yubal-sec is not published in any store: build it from this repository. [Bun](https://bun.sh) is all it takes (`nix develop` brings it, too).
 
-More info in the extension's [README.md](https://github.com/guillevc/yubal/blob/master/extension/README.md).
+```bash
+git clone https://github.com/hearot/yubal-sec.git
+cd yubal-sec/extension
+bun install
+bun run zip            # Chrome, Edge, Brave…  → .output/yubal-sec-extension-<version>-chrome.zip
+bun run zip:firefox    # Firefox                → .output/yubal-sec-extension-<version>-firefox.zip
+```
+
+- **Chrome** — extract the zip, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the extracted folder.
+- **Firefox** — open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick the zip. It lasts until Firefox is closed: to keep it, sign the zip with your own [Mozilla account](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution) for self-distribution, which takes a few minutes and no review.
+
+Then open the extension, set the URL of your server and, if it has a login, an [API key](#api-keys) created for it. More in the extension's [README.md](extension/README.md).
 
 ## 🚀 Quick Start
+
+yubal-sec runs with [Docker Compose](#-docker-compose) or with [Nix](#%EF%B8%8F-nix).
+
+> [!IMPORTANT]
+> **Set a password first.** This fork asks for a login, and until a password is set it lets nobody in: the web interface tells you what is missing. See [Authentication](#-authentication) for API keys, and for how to turn the login off.
+
+### 🐳 Docker Compose
+
+This fork does not publish an image: the [compose.yaml](compose.yaml) in this repository builds it from the source.
+
+```bash
+git clone https://github.com/hearot/yubal-sec.git
+cd yubal-sec
+echo "YUBAL_AUTH_PASSWORD=$(openssl rand -base64 18)" >> .env   # or one of your choice
+docker compose up -d --build
+# Open http://localhost:8000 and log in with the password in .env
+```
+
+It is configured with environment variables, set in the shell or in an `.env` file next to `compose.yaml`:
+
+| Variable               | Description                                            | Default     |
+| ---------------------- | ------------------------------------------------------ | ----------- |
+| `YUBAL_AUTH_PASSWORD`  | Password of the web interface                          | —           |
+| `YUBAL_AUTH`           | `off` to run [without a login](#without-a-login)       | `on`        |
+| `YUBAL_API_KEY`        | API key for programs, set by you (32+ characters)      | —           |
+| `PUID` / `PGID`        | User and group that own the downloaded files           | `1000`      |
+| `YUBAL_BIND`           | Address of the host the port is published on           | `127.0.0.1` |
+| `YUBAL_PORT`           | Port of the host                                       | `8000`      |
+| `YUBAL_DATA_DIR`       | Directory of the host for the music library            | `./data`    |
+| `YUBAL_CONFIG_DIR`     | Directory of the host for the settings and the cookies | `./config`  |
+| `YUBAL_TZ`             | Timezone (IANA format)                                 | `UTC`       |
+| `YUBAL_SCHEDULER_CRON` | Cron schedule for auto-sync                            | `0 0 * * *` |
+
+To reach yubal from other devices of your network, set `YUBAL_BIND=0.0.0.0`. Any other [option](#%EF%B8%8F-configuration) goes in the `environment` of the service.
+
+> [!TIP]
+> **Volume permissions:** Set `PUID`/`PGID` to match your host user (run `id` to check). This also ensures compatibility with podman rootless. If `/app/data` is an NFS/Unraid mount that does not allow `chown`, make sure it is already writable by the configured `PUID`/`PGID`.
+
+<details>
+<summary>Using the image of the original project instead</summary>
+
+The original project publishes `ghcr.io/guillevc/yubal`. It does not include the changes of this fork.
 
 ```yaml
 # compose.yaml
@@ -97,10 +162,11 @@ services:
     image: ghcr.io/guillevc/yubal:latest
     container_name: yubal
     ports:
-      - 8000:8000
+      - 127.0.0.1:8000:8000
     environment:
       PUID: 1000
       PGID: 1000
+      # It has no login: do not publish it beyond this machine
       YUBAL_SCHEDULER_CRON: "0 0 * * *"
       YUBAL_DOWNLOAD_UGC: false
       YUBAL_TZ: UTC
@@ -110,15 +176,130 @@ services:
     restart: unless-stopped
 ```
 
-> [!TIP]
-> **Volume permissions:** Set `PUID`/`PGID` to match your host user (run `id` to check). This also ensures compatibility with podman rootless. If `/app/data` is an NFS/Unraid mount that does not allow `chown`, make sure it is already writable by the configured `PUID`/`PGID`.
+**Unraid?** Use the [community Docker template](https://github.com/SerpentDrago/UnraidDockerTemplates/tree/main/yubal) by [@SerpentDrago](https://github.com/SerpentDrago) ([unraid forum thread](https://forums.unraid.net/topic/197157-support-yubal-self-hosted-youtube-music-downloader/)), which uses that image too.
+
+</details>
+
+### ❄️ Nix
+
+The repository is a [flake](https://wiki.nixos.org/wiki/Flakes), for `x86_64-linux` and `aarch64-linux`. It brings ffmpeg, rsgain and Deno along, and the very yt-dlp release pinned in `uv.lock`, as the Docker image does.
+
+**Try it** — the music goes to `~/.local/share/yubal` and the settings to `~/.config/yubal`, unless `YUBAL_DATA` and `YUBAL_CONFIG` say otherwise:
 
 ```bash
-docker compose up -d
+YUBAL_AUTH_PASSWORD=choose-one nix run github:hearot/yubal-sec
 # Open http://localhost:8000
+
+# The command line tool alone
+nix run github:hearot/yubal-sec#cli -- --help
 ```
 
-> **Unraid?** Use the [community Docker template](https://github.com/SerpentDrago/UnraidDockerTemplates/tree/main/yubal) by [@SerpentDrago](https://github.com/SerpentDrago) ([unraid forum thread](https://forums.unraid.net/topic/197157-support-yubal-self-hosted-youtube-music-downloader/)).
+**NixOS** — add the flake to your inputs and enable the service:
+
+```nix
+{
+  inputs.yubal.url = "github:hearot/yubal-sec";
+
+  outputs =
+    { nixpkgs, yubal, ... }:
+    {
+      nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+        modules = [
+          yubal.nixosModules.default
+          {
+            services.yubal = {
+              enable = true;
+              dataDir = "/srv/music"; # default: /var/lib/yubal/data
+              # A file with the password, outside of the Nix store
+              # (sops-nix, agenix, or one written by hand)
+              auth.passwordFile = "/run/secrets/yubal-password";
+              settings = {
+                YUBAL_TZ = "Europe/Rome";
+                YUBAL_SCHEDULER_CRON = "0 4 * * *";
+              };
+            };
+          }
+        ];
+      };
+    };
+}
+```
+
+| Option            | Description                                                         | Default               |
+| ----------------- | ------------------------------------------------------------------- | --------------------- |
+| `enable`          | Run yubal as a systemd service                                      | `false`               |
+| `host`            | Address it listens on                                               | `127.0.0.1`           |
+| `port`            | Port it listens on                                                  | `8000`                |
+| `openFirewall`    | Open the port in the firewall                                       | `false`               |
+| `dataDir`         | Music library, readable by everyone for media servers               | `/var/lib/yubal/data` |
+| `user` / `group`  | Who yubal runs as, and who owns the library                         | `yubal`               |
+| `auth.passwordFile` | File with the password of the web interface                       | `null`                |
+| `auth.apiKeyFile` | File with API keys set by you, one per line                         | `null`                |
+| `auth.enable`     | `false` to run [without a login](#without-a-login)                  | `true`                |
+| `settings`        | Any [option](#%EF%B8%8F-configuration), as environment variables    | `{ }`                 |
+| `environmentFile` | File with further variables, kept out of the Nix store, for secrets | `null`                |
+
+The settings and the cookies are kept in `/var/lib/yubal/config`, which only yubal can read. The service runs sandboxed by systemd, which hands it the password and the keys as [credentials](https://systemd.io/CREDENTIALS/): they are neither in the Nix store nor in its environment. The module also installs `yubal-api`, to [manage API keys](#api-keys) as root.
+
+**Development** — `nix develop` gives a shell with Python, uv, Bun, ffmpeg, rsgain and Deno. `nix flake check` builds everything, runs the Python tests and starts the service in a virtual machine.
+
+When `web/bun.lock` changes, so does the hash of the web dependencies in [nix/package.nix](nix/package.nix): set `outputHash` to `lib.fakeHash`, build, and copy the hash Nix prints.
+
+## 🔐 Authentication
+
+yubal can queue downloads, show its logs and replace the YouTube cookies it uses: this fork does none of that for who does not identify. There is one user, the owner of the server, and two ways to identify:
+
+- **the password**, for people — it opens a session in the browser, which lasts 30 days without use and 90 at most;
+- **API keys**, for programs — the browser extension, a bot, a script.
+
+It is **closed until configured**: without a password, and without a key, every request is refused and the web interface says what to set.
+
+| Variable                   | Description                                                             |
+| -------------------------- | ----------------------------------------------------------------------- |
+| `YUBAL_AUTH_PASSWORD`      | Password of the web interface                                           |
+| `YUBAL_AUTH_PASSWORD_FILE` | A file holding it instead, for Docker or systemd secrets                |
+| `YUBAL_API_KEY`            | An API key chosen by you: 32 characters or more, no spaces              |
+| `YUBAL_API_KEY_FILE`       | A file with such keys, one per line                                     |
+| `YUBAL_AUTH`               | `off` to run [without a login](#without-a-login) (default: `on`)        |
+| `YUBAL_CORS_ORIGINS`       | Other websites allowed to call the API with a key (default: none)       |
+| `YUBAL_ALLOWED_HOSTS`      | Host names yubal answers to, besides `localhost` (default: any)         |
+
+The password is not stored anywhere by yubal, and a wrong one costs time: after five attempts the pauses between them grow, up to 15 minutes. Changing it does not close the sessions that are open: `yubal-api logout-all` does.
+
+### API keys
+
+Create one for each program in the web interface, under **API keys** (the key icon): it is shown once, and only its fingerprint is kept. Or from a terminal:
+
+```bash
+docker compose exec yubal yubal-api keys create "telegram bot"   # Docker Compose
+sudo yubal-api keys create "telegram bot"                        # NixOS
+yubal-api keys list
+yubal-api keys revoke <id or prefix>
+```
+
+A program sends its key with every request, in either header:
+
+```bash
+curl -H "Authorization: Bearer yubal_…" http://localhost:8000/api/jobs
+curl -H "X-API-Key: yubal_…" http://localhost:8000/api/jobs
+```
+
+`X-API-Key` is there for servers behind a reverse proxy that takes `Authorization` for itself. A key can do everything the web interface does, except managing keys: that takes the password. `GET /api/health` needs no key, `GET /api/sec` tells a client that this is yubal-sec, and `GET /api/auth/status` whether a key is needed and whether the one it sent is good. The API reference is at `/docs`, once logged in.
+
+### Without a login
+
+`YUBAL_AUTH=off` (`services.yubal.auth.enable = false` on NixOS) brings back the behaviour of the original project: no password, no keys. It is meant for the clients that cannot send a key — the extension published by the original author, a script written for yubal — and they work with it unchanged. Whoever can reach the port can then use yubal: keep it on `127.0.0.1` or on a network you trust, never on the internet. The web interface shows a warning while it runs this way.
+
+Run like this, yubal answers only when called by an IP address or a name of the local network (`localhost`, `yubal`, `nas.local`, `music.lan`…). Under any other name, such as the one a reverse proxy serves it at, list that name in `YUBAL_ALLOWED_HOSTS`.
+
+### Websites and reverse proxies
+
+With or without a login, yubal answers to requests made by **its own pages**, by **browser extensions** and by **programs**, and refuses those that another website makes from the browser of someone who can reach it. That protects an instance on your home network from any page you happen to visit, and is why `YUBAL_CORS_ORIGINS` no longer defaults to `["*"]`.
+
+- A reverse proxy must pass the `Host` header on (`proxy_set_header Host $host;` in nginx; Caddy and Traefik do by default), or yubal takes its own pages for another website and refuses them.
+- Behind a proxy that terminates TLS, start yubal with `FORWARDED_ALLOW_IPS` set to the address of the proxy, so that it sees the address of the visitors and marks the session cookie as HTTPS-only.
+- A website listed in `YUBAL_CORS_ORIGINS` may call the API with an API key, never with the session of a logged-in browser. `["*"]` allows every website to.
+- `YUBAL_ALLOWED_HOSTS='["music.example.org"]'` makes yubal refuse requests for any other name. Without a login it is what stops [DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding), a website that makes its own name point at your server: that is why, when the list is empty, only addresses and local names are served. With a login such a site gets nowhere, having no session.
 
 ## ⚙️ Configuration
 
@@ -149,7 +330,8 @@ docker compose up -d
 | `YUBAL_CONFIG`          | Config directory                    | `/app/config`    |
 | `YUBAL_LOG_LEVEL`       | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO`           |
 | `YUBAL_ASCII_FILENAMES` | Transliterate unicode to ASCII      | `false`          |
-| `YUBAL_CORS_ORIGINS`    | Allowed CORS origins                | `["*"]`          |
+| `YUBAL_CORS_ORIGINS`    | Websites allowed to call the API    | `[]`             |
+| `YUBAL_ALLOWED_HOSTS`   | Host names yubal answers to         | any              |
 | `YUBAL_TEMP`            | Temp directory                      | System temp      |
 
 </details>
@@ -213,39 +395,23 @@ Need age-restricted content, private playlists, your **Liked Music** (`list=LM`)
 > [!CAUTION]
 > Cookie usage may trigger stricter rate limiting and could put your account at risk. See [#3](https://github.com/guillevc/yubal/issues/3) and [yt-dlp wiki](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#youtube).
 
-## 🗺️ Roadmap
-
-- [ ] Flat folder mode
-- [ ] Post-download webhooks
-- [ ] New music automatic discovery
-- [x] Browser extension ([v0.7.0](https://github.com/guillevc/yubal/releases/tag/v0.7.0))
-- [x] UGC tracks — remixes, unofficial content ([v0.5.0](https://github.com/guillevc/yubal/releases/tag/v0.5.0))
-- [x] Auto-sync playlists ([v0.4.0](https://github.com/guillevc/yubal/releases/tag/v0.4.0))
-- [x] Automatic lyrics (.lrc) ([v0.3.0](https://github.com/guillevc/yubal/releases/tag/v0.3.0))
-- [x] Single track downloads ([v0.3.0](https://github.com/guillevc/yubal/releases/tag/v0.3.0))
-- [x] Playlist support with M3U generation ([v0.2.0](https://github.com/guillevc/yubal/releases/tag/v0.2.0))
-
 ## 💜 Support
 
-yubal is free, open-source, and built by one person. If it saves you time, consider supporting development:
+yubal is free, open-source, and built by its original author, Guillermo Alfonso Varela Chouciño: yubal-sec only adds to it. If it saves you time, consider supporting **his** work:
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/guillevc) [![Sponsor](https://img.shields.io/badge/sponsor-GitHub-ea4aaa?logo=github)](https://github.com/sponsors/guillevc) [![BTC](https://img.shields.io/badge/BTC-on--chain_%26_Lightning-f7931a?logo=bitcoin)](https://guillevc.dev)
 
-A ⭐ also helps others find the project!
-
-## 📈 Star History
-
-[![Star History Chart](https://star-history.dera.page/svg?repos=guillevc/yubal&type=Date)](https://star-history.dera.page/#guillevc/yubal&Date)
+A ⭐ to [his repository](https://github.com/guillevc/yubal) also helps others find the project!
 
 ## 🙏 Acknowledgments
 
 Built with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ytmusicapi](https://github.com/sigma67/ytmusicapi).
 
-Thanks to everyone who's starred, shared, reported bugs, suggested features, or [supported the project](https://ko-fi.com/guillevc) 💝
+yubal is the work of [Guillermo Alfonso Varela Chouciño](https://github.com/guillevc). Thanks to him, and to everyone who's starred, shared, reported bugs, suggested features, or [supported the project](https://ko-fi.com/guillevc) 💝
 
-## License
+## 📄 License
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE), like yubal. The logo is the one of yubal, created by Guillermo Alfonso Varela Chouciño, in other colours.
 
 ---
 

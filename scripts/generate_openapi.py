@@ -56,7 +56,8 @@ def main() -> int:
             "--log-level",
             "error",
         ],
-        env=os.environ | {"YUBAL_ROOT": tempfile.gettempdir()},
+        # No login: the schema is all this server is asked for
+        env=os.environ | {"YUBAL_ROOT": tempfile.gettempdir(), "YUBAL_AUTH": "off"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

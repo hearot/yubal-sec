@@ -10,7 +10,7 @@ import { memo, useState } from "react";
 const DEFAULT_MAX_ITEMS = 100;
 
 interface DownloadFormProps {
-  onDownload: (url: string, maxItems: number) => Promise<void>;
+  onDownload: (url: string, maxItems: number) => Promise<boolean>;
 }
 
 const DownloadForm = memo(function DownloadForm({
@@ -23,8 +23,8 @@ const DownloadForm = memo(function DownloadForm({
 
   const handleDownload = async () => {
     if (canDownload) {
-      await onDownload(url, maxItems);
-      setUrl("");
+      // Keep the URL when the job was not created, so it can be retried
+      if (await onDownload(url, maxItems)) setUrl("");
     }
   };
 

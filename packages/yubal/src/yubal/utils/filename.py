@@ -53,7 +53,12 @@ def clean_filename(s: str, *, ascii_filenames: bool = False) -> str:
     """
     if ascii_filenames:
         s = unidecode(s)
-    return sanitize_filename(s)
+    s = sanitize_filename(s)
+    # sanitize_filename leaves "." and ".." alone: as a path component they
+    # would point at the folder itself or at its parent, outside the library.
+    if not s.strip(" ."):
+        return ""
+    return s
 
 
 def format_playlist_filename(
@@ -122,8 +127,9 @@ def build_track_path(
         clean_filename(title, ascii_filenames=ascii_filenames) or "Unknown Track"
     )
 
-    # Build album folder name
-    album_folder = f"{year} - {safe_album}" if year else safe_album
+    # Build album folder name (the year comes from YouTube too)
+    safe_year = clean_filename(year, ascii_filenames=ascii_filenames) if year else ""
+    album_folder = f"{safe_year} - {safe_album}" if safe_year else safe_album
     album_folder = _limit_path_component(album_folder)
 
     # Build track filename

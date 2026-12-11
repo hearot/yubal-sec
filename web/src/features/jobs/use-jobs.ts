@@ -6,6 +6,7 @@ import {
   type Job,
   type JobEvent,
 } from "@/api/jobs";
+import { useAuth } from "@/features/auth/auth-context";
 import { basePath } from "@/lib/base-path";
 import { isActive } from "@/lib/job-status";
 import { showErrorToast } from "@/lib/toast";
@@ -14,6 +15,11 @@ const SSE_URL = `${basePath}/api/jobs/sse`;
 const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000] as const;
 
 export function useJobsState() {
+  const { recheck } = useAuth();
+  const recheckRef = useRef(recheck);
+  useEffect(() => {
+    recheckRef.current = recheck;
+  }, [recheck]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
@@ -72,6 +78,9 @@ export function useJobsState() {
         if (!mounted) return;
         setIsOffline(true);
         eventSource.close();
+        // An EventSource does not say why it failed: if it is because the
+        // session ended, this shows the login page instead of retrying.
+        void recheckRef.current();
 
         const delayIndex = Math.min(
           reconnectAttemptRef.current,
@@ -98,12 +107,22 @@ export function useJobsState() {
     };
   }, []);
 
-  const startJob = useCallback(async (url: string, maxItems?: number) => {
-    const result = await createJob(url, maxItems);
-    if (!result.success) {
-      showErrorToast("Download failed", result.error);
-    }
-  }, []);
+  const startJob = useCallback(
+    async (url: string, maxItems?: number): Promise<boolean> => {
+      try {
+        const result = await createJob(url, maxItems);
+        if (!result.success) {
+          showErrorToast("Download failed", result.error);
+        }
+        return result.success;
+      } catch {
+        // fetch itself failed (server unreachable)
+        showErrorToast("Download failed", "Could not reach the server");
+        return false;
+      }
+    },
+    [],
+  );
 
   const cancelJob = useCallback(async (jobId: string) => {
     try {

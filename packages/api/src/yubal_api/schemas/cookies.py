@@ -2,7 +2,11 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+# A full browser export of youtube.com cookies is a few kilobytes. The cap keeps
+# an arbitrary request from being written to disk in its entirety.
+MAX_COOKIES_LENGTH = 1024 * 1024
 
 
 class CookiesStatusResponse(BaseModel):
@@ -14,7 +18,7 @@ class CookiesStatusResponse(BaseModel):
 class CookiesUploadRequest(BaseModel):
     """Cookies upload request model."""
 
-    content: str
+    content: str = Field(max_length=MAX_COOKIES_LENGTH)
 
 
 class CookiesUploadResponse(BaseModel):

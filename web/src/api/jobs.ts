@@ -19,7 +19,6 @@ type CreateJobResult =
   | {
       success: false;
       error: string;
-      activeJobId?: string;
     };
 
 export async function createJob(
@@ -32,12 +31,11 @@ export async function createJob(
 
   if (error) {
     if (response.status === 409) {
-      // Job conflict - another job is running
-      const conflict = error as { error: string; active_job_id?: string };
+      // Queue is full: show the human-readable message, not the error code
+      const conflict = error as { error: string; message?: string };
       return {
         success: false,
-        error: conflict.error,
-        activeJobId: conflict.active_job_id,
+        error: conflict.message ?? "Job queue is full",
       };
     }
     if (response.status === 422) {

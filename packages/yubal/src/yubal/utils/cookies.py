@@ -68,13 +68,18 @@ def parse_netscape_cookies(cookies_path: Path) -> dict[str, str]:
     cookies: dict[str, str] = {}
 
     try:
-        content = cookies_path.read_text()
+        # Never fail on a stray byte: cookie values are ASCII anyway
+        content = cookies_path.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
         logger.warning("Failed to read cookies file: %s", e)
         return cookies
 
     for line in content.splitlines():
         line = line.strip()
+        # HttpOnly cookies (HSID, SSID, __Secure-*PSID...) are written by curl
+        # and by some browser extensions with this prefix: they are cookies,
+        # not comments.
+        line = line.removeprefix("#HttpOnly_")
         # Skip comments and empty lines
         if not line or line.startswith("#"):
             continue

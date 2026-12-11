@@ -5,11 +5,33 @@ import { Header } from "./header";
 
 const { div, h1, p, button } = van.tags;
 
+type Reason = "unreachable" | "key_required" | "key_invalid";
+
 interface ConnectionErrorPageProps {
+  reason?: Reason;
   onSettings: () => void;
 }
 
-export function ConnectionErrorPage({ onSettings }: ConnectionErrorPageProps) {
+const MESSAGES: Record<Reason, { title: string; text: string }> = {
+  unreachable: {
+    title: "Connection Failed",
+    text: "Your server couldn't be reached. Check that it's running or update the URL in settings.",
+  },
+  key_required: {
+    title: "API Key Needed",
+    text: "Your server asks for a login. Create an API key in its web interface and paste it in settings.",
+  },
+  key_invalid: {
+    title: "API Key Refused",
+    text: "Your server doesn't accept the API key. It may have been revoked: create a new one and update it in settings.",
+  },
+};
+
+export function ConnectionErrorPage({
+  reason = "unreachable",
+  onSettings,
+}: ConnectionErrorPageProps) {
+  const { title, text } = MESSAGES[reason];
   return div(
     Header({ onSettings }),
     div(
@@ -20,11 +42,8 @@ export function ConnectionErrorPage({ onSettings }: ConnectionErrorPageProps) {
           { class: "mb-2 text-mist-500 [&>svg]:size-10" },
           rawHtml(GLOBE_X_ICON),
         ),
-        h1({ class: "text-base font-semibold" }, "Connection Failed"),
-        p(
-          { class: "text-center text-sm text-mist-400" },
-          "Your server couldn't be reached. Check that it's running or update the URL in settings.",
-        ),
+        h1({ class: "text-base font-semibold" }, title),
+        p({ class: "text-center text-sm text-mist-400" }, text),
       ),
       button(
         {

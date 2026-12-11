@@ -1,4 +1,9 @@
-import { type ContentInfo, createJob, createSubscription } from "@/lib/api";
+import {
+  type ContentInfo,
+  type Server,
+  createJob,
+  createSubscription,
+} from "@/lib/api";
 import { DOWNLOAD_ICON } from "@/lib/icons";
 import van from "vanjs-core";
 import { ActionButton } from "./action-button";
@@ -27,15 +32,18 @@ const PILL_STYLES: Record<
   },
 };
 
+// The server has a login, and the key in the settings is missing or revoked
+const KEY_REFUSED = "API key refused \u2014 check settings";
+
 interface YouTubePageProps {
-  baseUrl: string;
+  server: Server;
   tabUrl: string;
   contentInfo: ContentInfo;
   onSettings: () => void;
 }
 
 export function YouTubePage({
-  baseUrl,
+  server,
   tabUrl,
   contentInfo,
   onSettings,
@@ -82,10 +90,12 @@ export function YouTubePage({
     style:
       "w-full flex items-center justify-center gap-2 rounded-lg text-sm bg-primary-600 px-4 py-2.5 font-semibold text-mist-950 transition-colors hover:bg-primary-700 disabled:opacity-50",
     onClick: async () => {
-      const res = await createJob(baseUrl, tabUrl);
+      const res = await createJob(server, tabUrl);
       if (res.ok) return { status: "success" };
+      // The only 409 from POST /api/jobs is "queue_full": nothing was queued.
       if (res.status === 409)
-        return { status: "success", text: "Already queued" };
+        return { status: "error", text: "Queue full \u2014 try later" };
+      if (res.status === 401) return { status: "error", text: KEY_REFUSED };
       return { status: "error" };
     },
   });
@@ -100,10 +110,11 @@ export function YouTubePage({
       style:
         "w-full flex items-center justify-center gap-2 text-sm rounded-lg border font-semibold border-mist-700 bg-mist-800 px-4 py-2.5 text-mist-200 transition-colors hover:border-mist-600 disabled:opacity-50",
       onClick: async () => {
-        const res = await createSubscription(baseUrl, tabUrl);
+        const res = await createSubscription(server, tabUrl);
         if (res.ok) return { status: "success" };
         if (res.status === 409)
           return { status: "success", text: "Already subscribed" };
+        if (res.status === 401) return { status: "error", text: KEY_REFUSED };
         return { status: "error" };
       },
     });
@@ -111,7 +122,7 @@ export function YouTubePage({
   }
 
   return div(
-    Header({ instanceUrl: baseUrl, onSettings }),
+    Header({ instanceUrl: server.url, onSettings }),
     infoSection,
     div({ class: "flex flex-col gap-2 p-4" }, ...buttons),
   );

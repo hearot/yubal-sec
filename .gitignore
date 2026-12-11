@@ -9,6 +9,10 @@ __pycache__/
 /coverage/
 /.playwright-cli/
 
+# Nix
+/result
+/result-*
+
 /web/dist/
 /web/node_modules/
 /web/coverage

@@ -36,6 +36,7 @@ class APIError(Exception):
 
     status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
     error_code: str = "internal_error"
+    headers: dict[str, str] | None = None
 
     def __init__(self, message: str) -> None:
         self.message = message
@@ -130,6 +131,87 @@ class CookieValidationError(APIError):
     error_code = "invalid_cookies"
 
 
+# -- Authentication Exceptions --
+#
+# "authentication_required" (above, from the core library) is about YouTube
+# wanting cookies. These are about who may use yubal itself: clients tell them
+# apart by the error code.
+
+
+class LoginRequiredError(APIError):
+    """Raised when a request carries no session and no API key."""
+
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "login_required"
+
+    def __init__(self) -> None:
+        self.headers = {"WWW-Authenticate": "Bearer"}
+        super().__init__("Log in or send an API key to use this server.")
+
+
+class InvalidApiKeyError(APIError):
+    """Raised when the API key of a request is not valid."""
+
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "invalid_api_key"
+
+    def __init__(self) -> None:
+        self.headers = {"WWW-Authenticate": 'Bearer error="invalid_token"'}
+        super().__init__("This API key is not valid. It may have been revoked.")
+
+
+class InvalidCredentialsError(APIError):
+    """Raised when the password is wrong."""
+
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "invalid_credentials"
+
+    def __init__(self) -> None:
+        super().__init__("Wrong password.")
+
+
+class TooManyAttemptsError(APIError):
+    """Raised when logins are being throttled."""
+
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    error_code = "too_many_attempts"
+
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = retry_after
+        self.headers = {"Retry-After": str(retry_after)}
+        super().__init__(f"Too many attempts. Try again in {retry_after} seconds.")
+
+
+class SessionRequiredError(APIError):
+    """Raised when an API key is used for what only a logged-in person may do."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    error_code = "session_required"
+
+    def __init__(self) -> None:
+        super().__init__("API keys are managed from the web interface, logged in.")
+
+
+class AuthDisabledError(APIError):
+    """Raised when logins and keys are used while authentication is off."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_code = "auth_disabled"
+
+    def __init__(self) -> None:
+        super().__init__("Authentication is turned off on this server.")
+
+
+class ApiKeyNotFoundError(APIError):
+    """Raised when an API key to revoke does not exist."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    error_code = "api_key_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such API key.")
+
+
 # -- Exception Handlers --
 
 
@@ -140,6 +222,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         PlaylistNotFoundError,
         PlaylistParseError,
         TrackNotFoundError,
+        TrackParseError,
         UnsupportedPlaylistError,
         UpstreamAPIError,
     )
@@ -150,6 +233,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         TrackNotFoundError: (404, "track_not_found"),
         AuthenticationRequiredError: (401, "authentication_required"),
         PlaylistParseError: (422, "playlist_parse_error"),
+        TrackParseError: (422, "track_parse_error"),
         UnsupportedPlaylistError: (422, "unsupported_playlist"),
         UpstreamAPIError: (502, "upstream_api_error"),
     }
@@ -170,10 +254,13 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(APIError)
     async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
         """Generic handler for all APIError subclasses."""
-        content: dict[str, str | None] = {
+        content: dict[str, str | int | None] = {
             "error": exc.error_code,
             "message": exc.message,
         }
+        retry_after = getattr(exc, "retry_after", None)
+        if retry_after is not None:
+            content["retry_after"] = int(retry_after)
 
         # Add context fields if present on the exception
         for field in ("job_id", "subscription_id", "upstream_error"):
@@ -181,4 +268,6 @@ def register_exception_handlers(app: FastAPI) -> None:
             if value is not None:
                 content[field] = str(value)
 
-        return JSONResponse(status_code=exc.status_code, content=content)
+        return JSONResponse(
+            status_code=exc.status_code, content=content, headers=exc.headers
+        )

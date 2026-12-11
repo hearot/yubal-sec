@@ -1,5 +1,6 @@
 import { listSubscriptions } from "@/api/subscriptions";
 import { ThemeToggler } from "@/components/layout/theme-toggler";
+import { useAuth } from "@/features/auth/auth-context";
 import { CookieDropdown } from "@/features/cookies/cookie-dropdown";
 import { useCookies } from "@/features/cookies/use-cookies";
 import { useJobs } from "@/features/jobs/jobs-context";
@@ -10,14 +11,18 @@ import {
   Chip,
   cn,
   Link as HeroUILink,
+  Tooltip,
 } from "@heroui/react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Disc3Icon,
   DownloadIcon,
+  KeyRoundIcon,
   ListMusicIcon,
+  LogOutIcon,
   MenuIcon,
   RocketIcon,
+  ShieldOffIcon,
   StarIcon,
   XIcon,
 } from "lucide-react";
@@ -44,6 +49,7 @@ export function Header() {
   } = useCookies();
   const { data: versionInfo } = useVersionCheck();
   const { hasActiveJobs } = useJobs();
+  const { authEnabled, logout } = useAuth();
 
   useEffect(() => {
     listSubscriptions().then((subs) => setSubscriptionCount(subs.length));
@@ -94,7 +100,7 @@ export function Header() {
             <Disc3Icon
               className={`text-accent h-7 w-7 ${hasActiveJobs ? "animate-[spin_4s_linear_infinite] motion-reduce:animate-none" : ""}`}
             />
-            <p className="text-foreground ml-2 text-xl font-bold">yubal</p>
+            <p className="text-foreground ml-2 text-xl font-bold">yubal-sec</p>
           </Link>
 
           {/* Desktop navigation */}
@@ -162,6 +168,68 @@ export function Header() {
                 onUploadClick={triggerFileUpload}
               />
             </div>
+            {authEnabled ? (
+              <>
+                <Tooltip delay={0} closeDelay={0}>
+                  <Tooltip.Trigger>
+                    <Link
+                      to="/access"
+                      aria-label="API keys"
+                      className={cn(
+                        buttonVariants({
+                          size: "sm",
+                          variant: "ghost",
+                          isIconOnly: true,
+                        }),
+                        "hidden sm:inline-flex",
+                      )}
+                    >
+                      <KeyRoundIcon className="h-5 w-5" />
+                    </Link>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>
+                    API keys for the extension and other programs
+                  </Tooltip.Content>
+                </Tooltip>
+                <Tooltip delay={0} closeDelay={0}>
+                  <Tooltip.Trigger>
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="ghost"
+                      aria-label="Log out"
+                      className="hidden sm:inline-flex"
+                      onPress={() => void logout()}
+                    >
+                      <LogOutIcon className="h-5 w-5" />
+                    </Button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>Log out</Tooltip.Content>
+                </Tooltip>
+              </>
+            ) : (
+              <Tooltip delay={0} closeDelay={0}>
+                <Tooltip.Trigger>
+                  <Link
+                    to="/access"
+                    aria-label="This server has no login"
+                    className={cn(
+                      buttonVariants({
+                        size: "sm",
+                        variant: "ghost",
+                        isIconOnly: true,
+                      }),
+                      "text-warning",
+                    )}
+                  >
+                    <ShieldOffIcon className="h-5 w-5" />
+                  </Link>
+                </Tooltip.Trigger>
+                <Tooltip.Content>
+                  No login: anyone who can reach this server can use it
+                </Tooltip.Content>
+              </Tooltip>
+            )}
             <ThemeToggler />
           </div>
         </header>
@@ -209,6 +277,28 @@ export function Header() {
                 onUploadClick={triggerFileUpload}
               />
             </li>
+            {authEnabled && (
+              <>
+                <li>
+                  <Link
+                    to="/access"
+                    onClick={() => setIsMenuOpen(false)}
+                    className={`flex w-full items-center gap-2 text-lg ${currentPath === "/access" ? "text-accent" : "text-foreground"}`}
+                  >
+                    API keys
+                  </Link>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    className="text-foreground w-full cursor-pointer text-left text-lg"
+                    onClick={() => void logout()}
+                  >
+                    Log out
+                  </button>
+                </li>
+              </>
+            )}
             <li>
               <HeroUILink
                 href="https://github.com/guillevc/yubal"

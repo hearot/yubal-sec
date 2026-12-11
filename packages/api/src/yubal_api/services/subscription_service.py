@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from yubal import (
     AuthenticationRequiredError,
     PlaylistNotFoundError,
@@ -86,7 +87,16 @@ class SubscriptionService:
             max_items=max_items,
             created_at=datetime.now(UTC),
         )
-        return self._repository.create(subscription)
+        try:
+            return self._repository.create(subscription)
+        except IntegrityError:
+            # Lost a race with a concurrent request for the same URL (the
+            # metadata fetch above takes a while): report it like the check does.
+            existing = self._repository.get_by_url(url)
+            raise SubscriptionConflictError(
+                "Subscription with URL already exists",
+                subscription_id=existing.id if existing else None,
+            ) from None
 
     def update(self, subscription_id: UUID, fields: SubscriptionFields) -> Subscription:
         if not fields:

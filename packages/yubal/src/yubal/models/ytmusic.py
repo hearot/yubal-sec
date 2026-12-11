@@ -6,7 +6,7 @@ the YouTube Music API. They may change if the API changes.
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 __all__ = [
     "Album",
@@ -57,7 +57,8 @@ class PlaylistTrack(YTMusicModel):
     artists: list[Artist] = Field(default_factory=list)
     album: AlbumRef | None = None
     thumbnails: list[Thumbnail] = Field(default_factory=list)
-    duration_seconds: int
+    # Missing on some items (ytmusicapi only sets it when a duration is shown)
+    duration_seconds: int | None = None
 
 
 class Playlist(YTMusicModel):
@@ -79,13 +80,22 @@ class Playlist(YTMusicModel):
 
 
 class AlbumTrack(YTMusicModel):
-    """Track in an album."""
+    """Track in an album.
 
-    video_id: str = Field(alias="videoId")
+    A track that is not available (greyed out on YouTube Music) comes without
+    video ID and track number: it must not make the whole album unreadable.
+    """
+
+    video_id: str | None = Field(default=None, alias="videoId")
     title: str
     artists: list[Artist] = Field(default_factory=list)
-    track_number: int = Field(alias="trackNumber")
-    duration_seconds: int
+    track_number: int | None = Field(default=None, alias="trackNumber")
+    duration_seconds: int | None = None
+
+    @field_validator("artists", mode="before")
+    @classmethod
+    def _artists_or_empty(cls, v: Any) -> Any:
+        return [] if v is None else v
 
 
 class Album(YTMusicModel):

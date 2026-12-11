@@ -14,6 +14,11 @@ from yubal.utils.filename import format_playlist_filename
 logger = logging.getLogger(__name__)
 
 
+def _single_line(text: str) -> str:
+    """Keep a title on its line: each line of an M3U file is an entry."""
+    return " ".join(text.splitlines()).strip()
+
+
 def generate_m3u(
     tracks: list[tuple[TrackMetadata, Path]],
     m3u_path: Path,
@@ -45,14 +50,14 @@ def generate_m3u(
         #EXTINF:-1,Artist One; Artist Two - Song Title
         ../Artist/2024 - Album/01 - Song.opus
     """
-    lines = ["#EXTM3U", f"#PLAYLIST:{playlist_name}"]
+    lines = ["#EXTM3U", f"#PLAYLIST:{_single_line(playlist_name)}"]
 
     for track, file_path in tracks:
         # Get duration from track metadata, use -1 if unknown
         duration = track.duration_seconds if track.duration_seconds is not None else -1
 
         # Format: Artist - Title
-        display_title = f"{track.artist} - {track.title}"
+        display_title = _single_line(f"{track.artist} - {track.title}")
 
         # EXTINF line: #EXTINF:duration,display title
         lines.append(f"#EXTINF:{duration},{display_title}")

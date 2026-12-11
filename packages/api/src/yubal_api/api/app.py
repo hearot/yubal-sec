@@ -10,19 +10,20 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from importlib.metadata import version
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from alembic import command
-from alembic.config import Config
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 from rich.console import Console
 from rich.logging import RichHandler
+from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import HTMLResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
@@ -31,6 +32,7 @@ from yubal import cleanup_part_files
 from yubal_api.api.container import Services
 from yubal_api.api.exceptions import register_exception_handlers
 from yubal_api.api.routes import (
+    auth,
     cookies,
     health,
     info,
@@ -39,7 +41,14 @@ from yubal_api.api.routes import (
     scheduler,
     subscriptions,
 )
+from yubal_api.api.security import (
+    EXTENSION_ORIGIN_REGEX,
+    OriginGuardMiddleware,
+    PrivateHostMiddleware,
+    require_auth,
+)
 from yubal_api.db import SubscriptionRepository, create_db_engine
+from yubal_api.db.migrate import run_migrations
 from yubal_api.schemas.jobs import (
     ClearedEvent,
     CreatedEvent,
@@ -48,6 +57,7 @@ from yubal_api.schemas.jobs import (
     UpdatedEvent,
 )
 from yubal_api.schemas.logs import LogEntry
+from yubal_api.services.auth_service import AuthService
 from yubal_api.services.job_event_bus import JobEventBus
 from yubal_api.services.job_executor import JobExecutor
 from yubal_api.services.job_store import JobStore
@@ -118,11 +128,37 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 
-def run_migrations() -> None:
-    """Run database migrations using Alembic."""
-    alembic_ini = files("yubal_api").joinpath("alembic.ini")
-    alembic_cfg = Config(str(alembic_ini))
-    command.upgrade(alembic_cfg, "head")
+def create_auth_service(engine: Engine) -> AuthService:
+    """Create the authentication service, and say how the server is guarded."""
+    settings = get_settings()
+    auth = AuthService(
+        engine,
+        enabled=settings.auth,
+        password=settings.load_auth_password(),
+        static_keys=settings.load_api_keys(),
+    )
+    if not auth.enabled:
+        logger.warning(
+            "Authentication is OFF (YUBAL_AUTH=off): anyone who can reach "
+            "this server can use it. Keep it on a network you trust."
+        )
+        if not get_settings().allowed_hosts:
+            logger.warning(
+                "It answers to IP addresses and local names only. Set "
+                "YUBAL_ALLOWED_HOSTS to reach it under another name."
+            )
+    elif not auth.configured:
+        logger.warning(
+            "No password and no API key configured: the API will answer "
+            "nobody. Set YUBAL_AUTH_PASSWORD (or YUBAL_AUTH_PASSWORD_FILE) to "
+            "log in, or YUBAL_AUTH=off to run without authentication."
+        )
+    elif not auth.password_configured:
+        logger.warning(
+            "No password configured: the web interface cannot be used, only "
+            "API keys. Set YUBAL_AUTH_PASSWORD or YUBAL_AUTH_PASSWORD_FILE."
+        )
+    return auth
 
 
 def create_services(repository: SubscriptionRepository) -> Services:
@@ -153,9 +189,8 @@ def create_services(repository: SubscriptionRepository) -> Services:
         event_bus=job_event_bus,
     )
 
-    # Create subscription service
-    cookies_path = settings.cookies_file if settings.cookies_file.exists() else None
-    playlist_info = PlaylistInfoService(cookies_path=cookies_path)
+    # Create subscription service (the cookies file may be uploaded later)
+    playlist_info = PlaylistInfoService(cookies_path=settings.cookies_file)
     subscription_service = SubscriptionService(
         repository=repository,
         playlist_info=playlist_info,
@@ -202,14 +237,44 @@ def create_api_router() -> APIRouter:
     """Create the API router with all routes under /api prefix."""
     base_path = get_settings().base_path
     api_router = APIRouter(prefix=f"{base_path}/api")
+
+    # Open to everyone: liveness, and what it takes to get in
     api_router.include_router(health.router)
-    api_router.include_router(info.router)
-    api_router.include_router(jobs.router)
-    api_router.include_router(logs.router)
-    api_router.include_router(cookies.router)
-    api_router.include_router(subscriptions.router)
-    api_router.include_router(scheduler.router)
+    api_router.include_router(auth.public_router)
+
+    # Everything else needs a session or an API key
+    protected = APIRouter(dependencies=[Depends(require_auth)])
+    protected.include_router(auth.router)
+    protected.include_router(auth.keys_router)
+    protected.include_router(info.router)
+    protected.include_router(jobs.router)
+    protected.include_router(logs.router)
+    protected.include_router(cookies.router)
+    protected.include_router(subscriptions.router)
+    protected.include_router(scheduler.router)
+    api_router.include_router(protected)
     return api_router
+
+
+def create_docs_router(app: FastAPI) -> APIRouter:
+    """Serve the API documentation to whoever may use the API."""
+    base_path = get_settings().base_path
+    openapi_url = f"{base_path}/openapi.json"
+    router = APIRouter(dependencies=[Depends(require_auth)], include_in_schema=False)
+
+    @router.get(openapi_url)
+    def openapi(request: Request) -> JSONResponse:
+        return JSONResponse(request.app.openapi())
+
+    @router.get(f"{base_path}/docs")
+    def swagger_ui() -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url=openapi_url, title=app.title)
+
+    @router.get(f"{base_path}/redoc")
+    def redoc() -> HTMLResponse:
+        return get_redoc_html(openapi_url=openapi_url, title=app.title)
+
+    return router
 
 
 @asynccontextmanager
@@ -225,6 +290,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Create database engine
     db_path = settings.db_path
     engine = create_db_engine(db_path)
+    app.state.auth = await asyncio.to_thread(create_auth_service, engine)
 
     # Create services with database repository
     repository = SubscriptionRepository(engine)
@@ -346,7 +412,7 @@ class SPAStaticFiles(StaticFiles):
     def _get_index_html(self) -> str:
         """Get index.html content with base path injected (cached)."""
         if self._cached_index is None:
-            html = (self._dir / "index.html").read_text()
+            html = (self._dir / "index.html").read_text(encoding="utf-8")
             base_href = f"{self._base_path}/" if self._base_path else "/"
             html = re.sub(
                 r'<base\s+href="/"\s*/?>',
@@ -364,7 +430,11 @@ class SPAStaticFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as ex:
-            if ex.status_code == 404:
+            # Unknown API paths must stay a 404: answering them with the SPA
+            # shell (200, text/html) hides typos and stale clients behind
+            # confusing JSON parse errors.
+            is_api_path = path == "api" or path.replace("\\", "/").startswith("api/")
+            if ex.status_code == 404 and not is_api_path:
                 return HTMLResponse(self._get_index_html())
             raise
 
@@ -380,25 +450,55 @@ def create_app() -> FastAPI:
         version=version("yubal_api"),
         lifespan=lifespan,
         debug=settings.debug,
-        docs_url=f"{base_path}/docs",
-        redoc_url=f"{base_path}/redoc",
-        openapi_url=f"{base_path}/openapi.json",
+        # Served by create_docs_router, behind the login like the API itself
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
 
     # Register exception handlers
     register_exception_handlers(app)
 
-    # CORS middleware (type ignore needed due to Starlette typing limitations)
+    # Who may call the API from a browser: the web interface (same origin,
+    # needs no CORS), browser extensions, and the websites of
+    # YUBAL_CORS_ORIGINS. CORS tells browsers so; OriginGuardMiddleware
+    # enforces it, since CORS alone only hides the answers, and does not stop
+    # the requests of other sites from being carried out.
+    #
+    # Credentials stay disallowed: no other site gets to send the session
+    # cookie. Extensions and other programs authenticate with an API key.
+    allow_all = "*" in settings.cors_origins
     app.add_middleware(
         CORSMiddleware,  # type: ignore[arg-type]
-        allow_origins=settings.cors_origins,
-        allow_credentials=True,
+        allow_origins=["*"] if allow_all else settings.cors_origins,
+        allow_origin_regex=None if allow_all else EXTENSION_ORIGIN_REGEX,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(
+        OriginGuardMiddleware,  # type: ignore[arg-type]
+        allowed_origins=settings.cors_origins,
+        api_prefix=f"{base_path}/api",
+    )
+    if settings.allowed_hosts:
+        app.add_middleware(
+            TrustedHostMiddleware,  # type: ignore[arg-type]
+            allowed_hosts=[
+                *settings.allowed_hosts,
+                # Never names an attacker controls: health checks use them
+                "localhost",
+                "127.0.0.1",
+                "[::1]",
+            ],
+        )
+    elif not settings.auth:
+        # Nothing else would stop a website that points its own name here
+        app.add_middleware(PrivateHostMiddleware)  # type: ignore[arg-type]
 
-    # API routes under /api prefix
+    # API routes under /api prefix, and their documentation
     app.include_router(create_api_router())
+    app.include_router(create_docs_router(app))
 
     # Static files from YUBAL_ROOT/web/dist
     # Fix MIME types for Windows (registry defaults .js to text/plain)

@@ -280,19 +280,28 @@ class MetadataExtractorService:
                     e,
                 )
                 # Continue with partial results instead of failing entirely
-                fallback_type = self._determine_video_type(track)
-                metadata, skip_reason = (
-                    self._create_fallback_metadata(
-                        track,
-                        fallback_type,
-                        match_result=(
-                            MatchResult.MATCHED
-                            if fallback_type
-                            else MatchResult.UNOFFICIAL
+                try:
+                    fallback_type = self._determine_video_type(track)
+                    metadata, skip_reason = (
+                        self._create_fallback_metadata(
+                            track,
+                            fallback_type,
+                            match_result=(
+                                MatchResult.MATCHED
+                                if fallback_type
+                                else MatchResult.UNOFFICIAL
+                            ),
                         ),
-                    ),
-                    None,
-                )
+                        None,
+                    )
+                except CancellationError:
+                    raise
+                except Exception:
+                    # One unusable track must not take the others down with it
+                    logger.exception(
+                        "Skipping track '%s': no usable metadata", track.title
+                    )
+                    metadata, skip_reason = None, SkipReason.UNSUPPORTED_VIDEO_TYPE
 
             # Skip tracks that return None with a skip reason
             if metadata is None and skip_reason is not None:
@@ -519,22 +528,25 @@ class MetadataExtractorService:
 
         for playlist_track in tracks:
             album_track = self._match_playlist_track_to_album(album, playlist_track)
-            if album_track:
+            if album_track and album_track.video_id:
                 matched_album_tracks.add(album_track.video_id)
 
+        # Tracks that cannot be played are not in the playlist either: the
+        # album is complete when all the others are there.
+        available_count = len({t.video_id for t in album.tracks if t.video_id})
         matched_count = len(matched_album_tracks)
         logger.debug(
             "Album track matching: %d/%d matched",
             matched_count,
-            len(album.tracks),
+            available_count,
         )
 
-        if matched_count == len(album.tracks):
+        if available_count and matched_count == available_count:
             logger.debug("Detected complete album: %s", album.title)
             return ContentKind.ALBUM
 
         logger.debug(
-            "Not an album: matched %d/%d tracks", matched_count, len(album.tracks)
+            "Not an album: matched %d/%d tracks", matched_count, available_count
         )
         return ContentKind.PLAYLIST
 
@@ -1035,14 +1047,19 @@ class MetadataExtractorService:
             omv_id = None
             atv_id = None
 
+        # Some tracks come without artists, which TrackMetadata does not allow
+        artists = [a.name for a in track.artists if a.name.strip()] or [
+            "Unknown Artist"
+        ]
+
         return TrackMetadata(
             source_video_id=track.video_id,
             omv_video_id=omv_id,
             atv_video_id=atv_id,
             title=track.title,
-            artists=[a.name for a in track.artists],
+            artists=artists,
             album=track.album.name if track.album else track.title,
-            album_artists=[a.name for a in track.artists],
+            album_artists=artists,
             track_number=None,
             total_tracks=None,
             year=self._client.get_upload_year(track.video_id),

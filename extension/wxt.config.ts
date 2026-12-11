@@ -3,7 +3,7 @@ import { defineConfig } from "wxt";
 
 export default defineConfig({
   zip: {
-    name: "yubal-extension",
+    name: "yubal-sec-extension",
     artifactTemplate: "{{name}}-{{packageVersion}}-{{browser}}.zip",
     sourcesTemplate: "{{name}}-{{packageVersion}}-sources.zip",
     zipSources: true,
@@ -14,13 +14,14 @@ export default defineConfig({
     developmentIndicator: false,
   },
   manifest: {
-    name: "yubal",
-    description: "Send YouTube URLs to your yubal instance",
-    homepage_url: "https://yubal.guillevc.dev",
+    name: "yubal-sec",
+    description: "Send YouTube URLs to your yubal-sec instance",
+    homepage_url: "https://github.com/hearot/yubal-sec",
     permissions: ["storage", "activeTab", "tabs"],
     browser_specific_settings: {
       gecko: {
-        id: "yubal@guillevc.xyz",
+        // Its own: the add-on of the original yubal keeps working next to it
+        id: "yubal-sec@hearot.github.io",
         // @ts-expect-error -- not yet in WXT's type definitions
         data_collection_permissions: {
           required: ["none"],

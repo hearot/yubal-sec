@@ -1,5 +1,6 @@
 """Download service for YouTube Music tracks using yt-dlp."""
 
+import glob
 import logging
 import os
 import shutil
@@ -69,6 +70,18 @@ class DownloaderProtocol(Protocol):
 # ============================================================================
 
 
+def _use_output_path_as_is(ydl: Any) -> None:
+    """Stop yt-dlp from expanding ``$VAR`` and ``~`` in the output path.
+
+    yt-dlp treats its output template like a shell would. Ours is a finished
+    path built from the names YouTube gives: an album called "$HOME" must be
+    a folder with that name, and no variable of the environment may end up in
+    a file name. yt-dlp has no option for this; test_robustness.py checks,
+    against the real yt-dlp, that this still works.
+    """
+    ydl._outtmpl_expandpath = lambda outtmpl: outtmpl
+
+
 class YTDLPDownloader:
     """yt-dlp based downloader for YouTube Music tracks.
 
@@ -128,7 +141,9 @@ class YTDLPDownloader:
             "format": (
                 f"bestaudio[ext={codec}]/bestaudio[acodec={codec}]/bestaudio/best"
             ),
-            "outtmpl": str(output_path),
+            # The path is final: "%" must not be read as a template field
+            # ("50%(id)s off" would get the video ID in the middle).
+            "outtmpl": str(output_path).replace("%", "%%"),
             "color": "never",  # Disable ANSI codes in error messages
             "postprocessors": [
                 {
@@ -168,8 +183,28 @@ class YTDLPDownloader:
 
     def _cleanup_partial_downloads(self, output_path: Path) -> None:
         """Remove partial download files before retry."""
-        for partial in output_path.parent.glob(f"{output_path.name}*.part"):
+        # The name is not a pattern: "[" and "]" are in every unmatched track
+        pattern = f"{glob.escape(output_path.name)}*.part"
+        for partial in output_path.parent.glob(pattern):
             partial.unlink(missing_ok=True)
+
+    def _cleanup_cancelled_download(self, output_path: Path) -> None:
+        """Remove what a cancelled download left behind.
+
+        A download cancelled while FFmpeg runs leaves the converted file in
+        place, complete but without tags: the next sync would find it, take
+        the track for downloaded and never tag it.
+        """
+        self._cleanup_partial_downloads(output_path)
+        for leftover in (
+            output_path,
+            Path(f"{output_path}.{self._config.codec.value}"),
+        ):
+            try:
+                if leftover.is_file():
+                    leftover.unlink()
+            except OSError:
+                logger.debug("Could not remove %s", leftover, exc_info=True)
 
     def download(
         self,
@@ -208,7 +243,9 @@ class YTDLPDownloader:
             fd, tmp = tempfile.mkstemp(suffix=".txt", prefix="yubal_cookies_")
             os.close(fd)
             temp_cookies = Path(tmp)
-            shutil.copy2(self._cookies_path, temp_cookies)
+            # The content only: mkstemp made the file private (0600), and the
+            # mode of the original must not replace that.
+            shutil.copyfile(self._cookies_path, temp_cookies)
 
         try:
             opts = self._build_yt_dlp_options(output_path, temp_cookies)
@@ -240,10 +277,11 @@ class YTDLPDownloader:
             for attempt in range(self.MAX_RETRIES + 1):
                 try:
                     with yt_dlp.YoutubeDL(opts) as ydl:
+                        _use_output_path_as_is(ydl)
                         ydl.download([url])
                     break  # Success
                 except DownloadCancelled as e:
-                    self._cleanup_partial_downloads(output_path)
+                    self._cleanup_cancelled_download(output_path)
                     raise CancellationError("Download cancelled") from e
                 except (KeyboardInterrupt, SystemExit):
                     raise
@@ -553,6 +591,18 @@ class DownloadService:
                 error=str(e),
                 video_id_used=video_id,
             )
+        except CancellationError:
+            raise
+        except Exception as e:
+            # Anything else (a full disk, a path the filesystem refuses...)
+            # fails this track, not the tracks after it.
+            logger.exception("Track '%s' failed: %s", track.title, e)
+            return DownloadResult(
+                track=track,
+                status=DownloadStatus.FAILED,
+                error=str(e) or type(e).__name__,
+                video_id_used=video_id,
+            )
 
     # ============================================================================
     # VIDEO ID SELECTION - Choose best video variant for download
@@ -686,13 +736,18 @@ class DownloadService:
 
         # Use primary artist for lrclib.net lookup (joined artists reduce match rate).
         # video_id enables the YouTube Music fallback when lrclib has no match.
-        lyrics = self._lyrics_service.fetch_lyrics(
-            title=track.title,
-            artist=track.artists[0],
-            duration_seconds=track.duration_seconds,
-            video_id=track.video_id,
-        )
+        try:
+            lyrics = self._lyrics_service.fetch_lyrics(
+                title=track.title,
+                artist=track.artists[0],
+                duration_seconds=track.duration_seconds,
+                video_id=track.video_id,
+            )
 
-        if lyrics:
-            lrc_path = self._lyrics_service.save_lyrics(lyrics, path)
-            logger.debug("Saved lyrics: %s", lrc_path)
+            if lyrics:
+                lrc_path = self._lyrics_service.save_lyrics(lyrics, path)
+                logger.debug("Saved lyrics: %s", lrc_path)
+        except Exception:
+            # Network errors, an answer that is not JSON, a file that cannot
+            # be written: the track itself is fine.
+            logger.debug("Failed to fetch lyrics for '%s'", track.title, exc_info=True)

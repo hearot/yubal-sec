@@ -35,6 +35,13 @@ compose.yaml
 # Extension
 extension
 
+# Nix
+flake.nix
+flake.lock
+nix
+result
+result-*
+
 # Misc
 .env*
 *.log

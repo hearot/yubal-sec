@@ -23,7 +23,10 @@ export function Header({ instanceUrl, onBack, onSettings }: HeaderProps = {}) {
     },
     rawHtml(YUBAL_ICON),
   );
-  const title = span({ class: "text-base font-bold text-mist-100" }, "yubal");
+  const title = span(
+    { class: "text-base font-bold text-mist-100" },
+    "yubal-sec",
+  );
 
   const brand = instanceUrl
     ? a(

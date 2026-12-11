@@ -1,6 +1,6 @@
 import "@/assets/index.css";
 import van from "vanjs-core";
-import { yubalUrl, yubalUrlDraft } from "@/lib/storage";
+import { yubalApiKey, yubalUrl, yubalUrlDraft } from "@/lib/storage";
 import { isYouTubeUrl } from "@/lib/youtube";
 import { SetupPage } from "@/components/setup-page";
 import { ConnectionErrorPage } from "@/components/connection-error-page";
@@ -8,7 +8,7 @@ import { UnsupportedUrlPage } from "@/components/unsupported-url-page";
 import { LoadingPage } from "@/components/loading-page";
 import { YouTubePage } from "@/components/youtube-page";
 import { Footer } from "@/components/footer";
-import { healthCheck, getContentInfo } from "@/lib/api";
+import { type Server, checkAccess, getContentInfo } from "@/lib/api";
 
 const view = van.state<Element>(document.createElement("div"));
 const connected = van.state(false);
@@ -43,12 +43,13 @@ async function refresh() {
 
   const onSettings = () => goToSetup(true);
 
-  const health = await healthCheck(baseUrl);
+  const server: Server = { url: baseUrl, apiKey: await yubalApiKey.getValue() };
+  const access = await checkAccess(server);
   if (id !== navId) return;
 
-  if (!health.ok) {
+  if (!access.ok) {
     connected.val = false;
-    view.val = ConnectionErrorPage({ onSettings });
+    view.val = ConnectionErrorPage({ reason: access.reason, onSettings });
     return;
   }
 
@@ -67,7 +68,7 @@ async function refresh() {
 
   view.val = LoadingPage({ instanceUrl: baseUrl, onSettings });
 
-  const info = await getContentInfo(baseUrl, tabUrl);
+  const info = await getContentInfo(server, tabUrl);
   if (id !== navId) return;
 
   if (!info.ok) {
@@ -76,7 +77,7 @@ async function refresh() {
   }
 
   view.val = YouTubePage({
-    baseUrl,
+    server,
     tabUrl,
     contentInfo: info.data,
     onSettings,

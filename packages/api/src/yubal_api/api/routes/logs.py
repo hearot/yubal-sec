@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from yubal_api.api.deps import LogBufferDep
+from yubal_api.api.security import StreamGuardDep
 from yubal_api.schemas.logs import LogEntry
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,9 @@ async def get_logs(log_buffer: LogBufferDep) -> list[LogEntry]:
         "Heartbeat comments sent every 30s."
     ),
 )
-async def stream_logs(log_buffer: LogBufferDep) -> StreamingResponse:
+async def stream_logs(
+    log_buffer: LogBufferDep, guard: StreamGuardDep
+) -> StreamingResponse:
     """Stream structured log entries via Server-Sent Events."""
     buffer = log_buffer
 
@@ -59,8 +62,9 @@ async def stream_logs(log_buffer: LogBufferDep) -> StreamingResponse:
             for line in buffer.get_lines():
                 yield f"data: {line}\n\n"
 
-            # Stream new lines with heartbeat to prevent timeouts
-            while True:
+            # Stream new lines with heartbeat to prevent timeouts, for as
+            # long as the session or the key of the client is good
+            while await guard.still_allowed():
                 try:
                     line = await asyncio.wait_for(
                         queue.get(), timeout=HEARTBEAT_INTERVAL

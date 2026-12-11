@@ -8,7 +8,13 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
-from pydantic import BeforeValidator, Field, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from yubal import AudioCodec
 
@@ -40,6 +46,17 @@ def _validate_cron_expression(v: str) -> str:
 
 
 CronExpression = Annotated[str, BeforeValidator(_validate_cron_expression)]
+
+
+# A key chosen by the administrator must not be guessable
+MIN_API_KEY_LENGTH = 32
+
+
+def _read_secret_file(path: Path, variable: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"cannot read {variable} ({path}): {e}") from e
 
 
 class Settings(BaseSettings):
@@ -106,8 +123,35 @@ class Settings(BaseSettings):
         description="Temp directory for downloads",
     )
 
-    # CORS settings
-    cors_origins: list[str] = Field(default=["*"], description="Allowed CORS origins")
+    # Authentication. On by default: without a password or an API key the API
+    # answers nobody, rather than everybody.
+    auth: bool = Field(
+        default=True,
+        description="Require a login or an API key (off: anyone may use the API)",
+    )
+    auth_password: SecretStr | None = Field(
+        default=None, description="Password of the web interface"
+    )
+    auth_password_file: Path | None = Field(
+        default=None, description="File holding the password of the web interface"
+    )
+    api_key: SecretStr | None = Field(
+        default=None, description="API key for programs (bots, scripts)"
+    )
+    api_key_file: Path | None = Field(
+        default=None, description="File holding API keys, one per line"
+    )
+
+    # Websites allowed to call the API from a browser. Browser extensions and
+    # the web interface itself always are; "*" allows every website.
+    cors_origins: list[str] = Field(
+        default_factory=list, description="Websites allowed to call the API"
+    )
+    # Host names the server answers to (empty: any). Guards against DNS
+    # rebinding when there is no login.
+    allowed_hosts: list[str] = Field(
+        default_factory=list, description="Host names the server answers to"
+    )
 
     # Scheduler settings
     scheduler_enabled: bool = Field(
@@ -127,6 +171,23 @@ class Settings(BaseSettings):
 
     # Timezone
     tz: Timezone = Field(default="UTC", description="Timezone for timestamps")
+
+    @field_validator("audio_quality")
+    @classmethod
+    def validate_audio_quality(cls, v: str) -> str:
+        """Reject non-numeric values at startup instead of when wiring services."""
+        v = v.strip()
+        if not v.isascii() or not v.isdigit():
+            raise ValueError(
+                "audio_quality must be a non-negative integer (0 = best, 10 = worst)"
+            )
+        return v
+
+    @field_validator("cors_origins")
+    @classmethod
+    def normalize_origins(cls, v: list[str]) -> list[str]:
+        """An origin has no trailing slash, whatever was pasted from a browser."""
+        return [origin.strip().rstrip("/") for origin in v if origin.strip()]
 
     @field_validator("base_path")
     @classmethod
@@ -154,6 +215,49 @@ class Settings(BaseSettings):
         if not data.get("config"):
             data["config"] = root / "config"
         return data
+
+    @model_validator(mode="after")
+    def validate_secrets(self) -> "Settings":
+        """Fail at startup, with a clear message, on unusable secrets."""
+        self.load_auth_password()
+        self.load_api_keys()
+        return self
+
+    def load_auth_password(self) -> str | None:
+        """The password of the web interface, or None if there is none."""
+        inline = self.auth_password.get_secret_value() if self.auth_password else ""
+        if self.auth_password_file is None:
+            return inline or None
+        if inline:
+            raise ValueError(
+                "set either YUBAL_AUTH_PASSWORD or YUBAL_AUTH_PASSWORD_FILE, not both"
+            )
+        password = _read_secret_file(
+            self.auth_password_file, "YUBAL_AUTH_PASSWORD_FILE"
+        ).strip("\r\n")
+        if not password:
+            raise ValueError("YUBAL_AUTH_PASSWORD_FILE is empty")
+        return password
+
+    def load_api_keys(self) -> list[str]:
+        """The API keys given in the configuration."""
+        keys: list[str] = []
+        if self.api_key and self.api_key.get_secret_value().strip():
+            keys.append(self.api_key.get_secret_value().strip())
+        if self.api_key_file is not None:
+            content = _read_secret_file(self.api_key_file, "YUBAL_API_KEY_FILE")
+            keys.extend(
+                line.strip()
+                for line in content.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            )
+        for key in keys:
+            if len(key) < MIN_API_KEY_LENGTH or any(c.isspace() for c in key):
+                raise ValueError(
+                    f"API keys must be at least {MIN_API_KEY_LENGTH} characters "
+                    "long, without spaces (try: openssl rand -base64 32)"
+                )
+        return keys
 
     @property
     def timezone(self) -> tzinfo:

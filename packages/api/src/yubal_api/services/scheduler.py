@@ -54,10 +54,17 @@ class Scheduler:
         """Get next scheduled run time."""
         return self._next_run_at
 
-    def _get_next_run_time(self) -> datetime:
-        """Calculate next run time using croniter in configured timezone."""
+    def _get_next_run_time(self, after: datetime | None = None) -> datetime:
+        """Calculate next run time using croniter in configured timezone.
+
+        Args:
+            after: Only return a run strictly after this instant. Defaults to now.
+        """
         tz = self._settings.timezone
-        cron = croniter(self._settings.scheduler_cron, datetime.now(tz))
+        start = datetime.now(tz)
+        if after is not None and after.astimezone(tz) > start:
+            start = after.astimezone(tz)
+        cron = croniter(self._settings.scheduler_cron, start)
         next_time = cron.get_next(datetime)
         # Convert to UTC for storage/comparison
         if next_time.tzinfo is None:
@@ -88,8 +95,12 @@ class Scheduler:
 
     async def _run_loop(self) -> None:
         """Main scheduler loop."""
+        last_run: datetime | None = None
         while not self._stop_event.is_set():
-            next_run = self._get_next_run_time()
+            # ``after=last_run``: the sleep is timed on the monotonic clock, so it
+            # can end a moment before ``next_run`` on the wall clock. Without this
+            # the same slot would be computed again and synced twice.
+            next_run = self._get_next_run_time(after=last_run)
             self._next_run_at = next_run if self._settings.scheduler_enabled else None
             wait_seconds = (next_run - datetime.now(UTC)).total_seconds()
 
@@ -102,8 +113,14 @@ class Scheduler:
             except TimeoutError:
                 pass  # Timeout expired, time to sync
 
+            last_run = next_run
             if self._settings.scheduler_enabled:
-                await self._sync_all_enabled()
+                try:
+                    await self._sync_all_enabled()
+                except Exception:
+                    # Never let one failed run (e.g. a database error) kill the
+                    # loop: scheduled syncs would silently stop until restart.
+                    logger.exception("Scheduled sync failed")
 
     def _create_jobs_for_subscriptions(
         self, subscriptions: list[Subscription]

@@ -1,5 +1,7 @@
 """Tests for JobExecutor timeout enforcement."""
 
+import asyncio
+import threading
 import time
 from typing import Any
 from uuid import UUID
@@ -64,8 +66,11 @@ class TestExecutorTimeout:
     ) -> None:
         """Timeout should mark job FAILED and trigger cancel token."""
 
+        worker_finished = threading.Event()
+
         def blocking_run(*_args: Any, **_kwargs: Any) -> SyncResult:
             time.sleep(0.5)
+            worker_finished.set()
             return SyncResult(success=True)
 
         monkeypatch.setattr(
@@ -85,6 +90,10 @@ class TestExecutorTimeout:
 
         # Active slot should have been released
         assert "test-job" in store.released
+
+        # ...but only once the worker thread had stopped: releasing earlier
+        # would let the next job run alongside the timed-out one.
+        assert worker_finished.is_set()
 
     @pytest.mark.asyncio
     async def test_normal_completion_within_timeout(
@@ -180,3 +189,36 @@ class TestExecutorAudioQuality:
         await executor._run_job("test-job", "https://example.com")
 
         assert captured_quality == [0]
+
+
+@pytest.mark.enable_socket
+class TestExecutorCancellation:
+    """Tests for cancellation requested around job start."""
+
+    @pytest.mark.asyncio
+    async def test_cancel_before_task_starts_skips_the_download(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A cancel arriving before the task's first step must still apply."""
+        store = FakeJobStore()
+        executor = JobExecutor(job_store=store, base_path=tmp_path)
+        runs: list[str] = []
+
+        def recording_run(_self: SyncService, url: str, *_args: Any) -> SyncResult:
+            runs.append(url)
+            return SyncResult(success=True)
+
+        monkeypatch.setattr(
+            "yubal_api.services.job_executor.SyncService.run", recording_run
+        )
+
+        job = Job(id="test-job", url="https://example.com")
+        executor.start_job(job)
+        # The task has been created but has not run yet
+        assert executor.cancel_job(job.id) is True
+
+        await asyncio.gather(*executor._background_tasks)
+
+        assert runs == []
+        assert job.id in store.released
+        assert job.id not in executor._cancel_tokens

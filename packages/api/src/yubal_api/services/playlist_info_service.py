@@ -1,6 +1,7 @@
 """Service for fetching playlist information from YouTube Music."""
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,8 +41,42 @@ class PlaylistInfoService:
 
         Args:
             cookies_path: Optional path to cookies.txt for authenticated requests.
+                The file may not exist yet: it is picked up as soon as it is
+                uploaded, and dropped when it is deleted.
         """
-        self._client = YTMusicClient(cookies_path=cookies_path)
+        self._cookies_path = cookies_path
+        self._lock = threading.Lock()
+        self._cookies_state = self._read_cookies_state()
+        self._cached_client = self._create_client()
+
+    def _read_cookies_state(self) -> tuple[int, int] | None:
+        """Identify the current cookies file (None when there is none)."""
+        if self._cookies_path is None:
+            return None
+        try:
+            stat = self._cookies_path.stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
+    def _create_client(self) -> YTMusicClient:
+        has_cookies = self._cookies_state is not None
+        return YTMusicClient(cookies_path=self._cookies_path if has_cookies else None)
+
+    @property
+    def _client(self) -> YTMusicClient:
+        """Client matching the cookies file as it is now.
+
+        This service lives as long as the application, while cookies are
+        uploaded and deleted at runtime: a client built once at startup would
+        keep using stale credentials (or none) until the next restart.
+        """
+        with self._lock:
+            state = self._read_cookies_state()
+            if state != self._cookies_state:
+                self._cookies_state = state
+                self._cached_client = self._create_client()
+            return self._cached_client
 
     def get_playlist_metadata(self, url: str) -> PlaylistMetadata:
         """Get the metadata of a playlist from its URL.

@@ -127,6 +127,8 @@ class ReplayGainService:
                 cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=RSGAIN_TIMEOUT,
                 check=False,
             )
@@ -186,7 +188,8 @@ class ReplayGainService:
         if codec == AudioCodec.OPUS:
             cmd.extend(["-o", "r"])
 
-        # Add file paths
-        cmd.extend(str(f) for f in files)
+        # Add file paths. A relative one may start with "-" (an artist named
+        # "-M-"): rsgain would read it as an option.
+        cmd.extend(f"./{f}" if str(f).startswith("-") else str(f) for f in files)
 
         return cmd

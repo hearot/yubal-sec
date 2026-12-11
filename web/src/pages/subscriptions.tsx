@@ -3,6 +3,7 @@ import { SubscriptionCard } from "@/features/subscriptions/subscription-card";
 import { SubscriptionsTable } from "@/features/subscriptions/subscriptions-table";
 import { useSubscriptions } from "@/features/subscriptions/use-subscriptions";
 import { useScheduleCountdown } from "@/hooks/use-schedule-countdown";
+import { showErrorToast } from "@/lib/toast";
 import { isValidUrl } from "@/lib/url";
 import {
   Alert,
@@ -48,11 +49,17 @@ export function SubscriptionsPage() {
   const handleAdd = async () => {
     if (!canAdd) return;
     setIsAdding(true);
-    const success = await addSubscription(url.trim(), maxItems);
-    if (success) {
-      setUrl("");
+    try {
+      const success = await addSubscription(url.trim(), maxItems);
+      if (success) {
+        setUrl("");
+      }
+    } catch {
+      showErrorToast("Subscription failed", "Could not reach the server");
+    } finally {
+      // Always re-enable the form, even when the request itself fails
+      setIsAdding(false);
     }
-    setIsAdding(false);
   };
 
   const handleToggleEnabled = async (id: string, enabled: boolean) => {
@@ -61,8 +68,13 @@ export function SubscriptionsPage() {
 
   const handleSyncAll = async () => {
     setIsSyncing(true);
-    await syncAll();
-    setIsSyncing(false);
+    try {
+      await syncAll();
+    } catch {
+      showErrorToast("Sync failed", "Could not reach the server");
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const countdown = useScheduleCountdown(
@@ -188,7 +200,7 @@ export function SubscriptionsPage() {
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Configuration docs"
-              href="https://github.com/guillevc/yubal?tab=readme-ov-file#%EF%B8%8F-configuration"
+              href="https://github.com/hearot/yubal-sec#%EF%B8%8F-configuration"
             >
               <CircleQuestionMarkIcon size={20} className="mr-2" />
             </a>

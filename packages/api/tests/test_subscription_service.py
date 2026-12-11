@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from yubal import PlaylistNotFoundError, UpstreamAPIError
 from yubal_api.api.exceptions import (
     MetadataFetchError,
@@ -231,3 +232,24 @@ class TestDelete:
 
         with pytest.raises(SubscriptionNotFoundError):
             service.delete(sub_id)
+
+
+class TestCreateRace:
+    def test_concurrent_duplicate_is_reported_as_conflict(
+        self,
+        service: SubscriptionService,
+        mock_repo: MagicMock,
+        mock_playlist_info: MagicMock,
+        sample_subscription: Subscription,
+    ) -> None:
+        """Losing the race on the unique URL must be a 409, not a 500."""
+        mock_repo.get_by_url.side_effect = [None, sample_subscription]
+        mock_playlist_info.get_playlist_metadata.return_value = PlaylistMetadata(
+            title="Test Playlist", thumbnail_url=None
+        )
+        mock_repo.create.side_effect = IntegrityError("INSERT", {}, Exception())
+
+        with pytest.raises(SubscriptionConflictError) as exc_info:
+            service.create(sample_subscription.url)
+
+        assert exc_info.value.subscription_id == sample_subscription.id

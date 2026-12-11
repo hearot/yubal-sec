@@ -41,7 +41,9 @@ class LogBuffer:
         """Initialize an empty log buffer."""
         self._lines: deque[str] = deque(maxlen=self.MAX_LINES)
         self._lock = threading.Lock()
-        self._subscribers: list[asyncio.Queue[str]] = []
+        self._subscribers: list[
+            tuple[asyncio.AbstractEventLoop, asyncio.Queue[str]]
+        ] = []
         self._subscribers_lock = threading.Lock()
 
     def append(self, line: str) -> None:
@@ -60,20 +62,31 @@ class LogBuffer:
     def _notify_subscribers(self, line: str) -> None:
         """Notify all SSE subscribers of a new log line.
 
-        Uses drop_oldest backpressure: if a queue is full, drops the oldest
-        message to make room for the new one.
+        Log records are emitted from worker threads (downloads run in a thread
+        pool) while ``asyncio.Queue`` is not thread-safe, so each put is handed
+        to the subscriber's event loop instead of being done here.
         """
         with self._subscribers_lock:
-            for queue in self._subscribers:
-                try:
-                    queue.put_nowait(line)
-                except asyncio.QueueFull:
-                    # Drop oldest message to make room for new one
-                    try:
-                        queue.get_nowait()
-                        queue.put_nowait(line)
-                    except asyncio.QueueEmpty:
-                        pass  # Race condition: queue was drained between checks
+            subscribers = list(self._subscribers)
+
+        for loop, queue in subscribers:
+            try:
+                loop.call_soon_threadsafe(self._put_drop_oldest, queue, line)
+            except RuntimeError:
+                pass  # Event loop already closed (shutdown)
+
+    @staticmethod
+    def _put_drop_oldest(queue: asyncio.Queue[str], line: str) -> None:
+        """Put a line with drop-oldest backpressure. Runs on the event loop."""
+        try:
+            queue.put_nowait(line)
+        except asyncio.QueueFull:
+            # Drop oldest message to make room for new one
+            try:
+                queue.get_nowait()
+                queue.put_nowait(line)
+            except asyncio.QueueEmpty:
+                pass  # Queue was drained between checks
 
     def get_lines(self) -> list[str]:
         """Get all buffered lines."""
@@ -89,13 +102,14 @@ class LogBuffer:
     async def subscribe(self) -> AsyncIterator[asyncio.Queue[str]]:
         """Subscribe to new log lines via context manager."""
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=self.SUBSCRIBER_QUEUE_SIZE)
+        subscriber = (asyncio.get_running_loop(), queue)
         with self._subscribers_lock:
-            self._subscribers.append(queue)
+            self._subscribers.append(subscriber)
         try:
             yield queue
         finally:
             with self._subscribers_lock:
-                self._subscribers.remove(queue)
+                self._subscribers.remove(subscriber)
 
 
 class BufferHandler(logging.Handler):

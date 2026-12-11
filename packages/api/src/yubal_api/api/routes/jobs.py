@@ -21,6 +21,7 @@ from yubal_api.api.exceptions import (
     JobNotFoundError,
     QueueFullError,
 )
+from yubal_api.api.security import StreamGuardDep
 from yubal_api.domain.job import Job
 from yubal_api.schemas.jobs import (
     CancelJobResponse,
@@ -143,7 +144,7 @@ HEARTBEAT_INTERVAL = 30.0
     ),
 )
 async def stream_jobs(
-    job_store: JobStoreDep, job_event_bus: JobEventBusDep
+    job_store: JobStoreDep, job_event_bus: JobEventBusDep, guard: StreamGuardDep
 ) -> StreamingResponse:
     """Stream job events via Server-Sent Events."""
     bus = job_event_bus
@@ -155,7 +156,8 @@ async def stream_jobs(
             snapshot = SnapshotEvent(jobs=jobs)
             yield f"data: {snapshot.model_dump_json(by_alias=True)}\n\n"
 
-            while True:
+            # For as long as the session or the key of the client is good
+            while await guard.still_allowed():
                 try:
                     data = await asyncio.wait_for(
                         queue.get(), timeout=HEARTBEAT_INTERVAL

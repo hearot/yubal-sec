@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 
 PROGRESS_COMPLETE = 100.0
 
+# How long to wait for a timed-out job's worker thread to notice cancellation
+# before releasing the queue slot anyway.
+TIMEOUT_GRACE_SECONDS = 30.0
+
 
 class JobExecutor:
     """Orchestrates job execution lifecycle.
@@ -137,6 +141,9 @@ class JobExecutor:
         Args:
             job: The job to start executing.
         """
+        # Register the cancel token before the task is scheduled: a cancel
+        # request that arrives before the task's first step must still stop it.
+        self._cancel_tokens[job.id] = CancelToken()
         task = asyncio.create_task(
             self._run_job(job.id, job.url, job.max_items, job.subscription_id),
             name=f"job-{job.id[:8]}",  # Helpful for debugging
@@ -184,8 +191,8 @@ class JobExecutor:
         subscription_id: UUID | None = None,
     ) -> None:
         """Background task that runs the sync operation."""
-        cancel_token = CancelToken()
-        self._cancel_tokens[job_id] = cancel_token
+        cancel_token = self._cancel_tokens.setdefault(job_id, CancelToken())
+        worker: asyncio.Future[Any] | None = None
 
         try:
             # Check cancellation before starting (CancelToken is single source of truth)
@@ -243,13 +250,18 @@ class JobExecutor:
                     self._cache_path,
                     self._audio_quality,
                 )
-                result = await asyncio.to_thread(
-                    sync_service.run,
-                    url,
-                    on_progress,
-                    cancel_token,
-                    max_items,
+                worker = asyncio.ensure_future(
+                    asyncio.to_thread(
+                        sync_service.run,
+                        url,
+                        on_progress,
+                        cancel_token,
+                        max_items,
+                    )
                 )
+                # Shielded: a timeout must not detach us from the worker thread,
+                # which keeps running until it observes the cancel token.
+                result = await asyncio.shield(worker)
 
                 # Handle result (cancelled status already set by cancel_job API)
                 if cancel_token.is_cancelled:
@@ -287,6 +299,12 @@ class JobExecutor:
             )
             cancel_token.cancel()
             self._job_store.transition(job_id, JobStatus.FAILED)
+            await self._wait_for_worker(job_id, worker)
+
+        except asyncio.CancelledError:
+            # Task cancelled (shutdown): tell the worker thread to stop too.
+            cancel_token.cancel()
+            raise
 
         except Exception as e:
             logger.exception("Job %s failed with error: %s", job_id[:8], e)
@@ -305,6 +323,26 @@ class JobExecutor:
             # This ensures no concurrent downloads
             self._job_store.release_active(job_id)
             self._start_next_pending()
+
+    @staticmethod
+    async def _wait_for_worker(job_id: str, worker: asyncio.Future[Any] | None) -> None:
+        """Wait for a cancelled worker thread to stop, up to a grace period.
+
+        Threads cannot be killed, so after a timeout the download keeps running
+        until it checks the cancel token. Releasing the queue slot before that
+        would let the next job overlap with it (and its ``.part`` cleanup).
+        """
+        if worker is None or worker.done():
+            return
+        _done, pending = await asyncio.wait({worker}, timeout=TIMEOUT_GRACE_SECONDS)
+        if pending:
+            logger.warning(
+                "Job %s is still running %d seconds after its timeout",
+                job_id[:8],
+                int(TIMEOUT_GRACE_SECONDS),
+            )
+        elif not worker.cancelled():
+            worker.exception()  # Retrieve it: the job is already marked failed
 
     @staticmethod
     def _step_to_status(step: ProgressStep) -> JobStatus:

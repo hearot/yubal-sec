@@ -21,6 +21,9 @@ _YOUTUBE_HOSTS = {
     "www.youtube-nocookie.com",
 }
 
+# Every hostname a supported URL may have
+_SUPPORTED_HOSTS = _YOUTUBE_HOSTS | {"youtu.be"}
+
 # Maximum URL length to prevent potential abuse (standard browser limit)
 MAX_URL_LENGTH = 2048
 
@@ -126,6 +129,18 @@ def is_supported_url(url: str) -> bool:
 
     url = url.strip()
 
+    # Only http(s) links to YouTube itself. The ID patterns below match
+    # anywhere in the string: without this, "https://example.com/?list=x" or
+    # "javascript:...?v=x" would pass as YouTube links, and end up stored,
+    # shown as links in the web UI and handed to the downloader.
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or host not in _SUPPORTED_HOSTS:
+        return False
+
     # Playlist URL (has list= parameter)
     if PLAYLIST_ID_PATTERN.search(url):
         return True
@@ -136,8 +151,6 @@ def is_supported_url(url: str) -> bool:
     if _parse_video_id_from_path(url):
         return True
     # Browse URL (album pages on music.youtube.com)
-    parsed = urlparse(url)
-    host = parsed.hostname or ""
     path = parsed.path or ""
     if "/browse/" in path and host == "music.youtube.com":
         return True

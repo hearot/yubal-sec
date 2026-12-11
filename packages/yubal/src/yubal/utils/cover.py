@@ -3,9 +3,11 @@
 import logging
 import threading
 import urllib.request
+from collections import OrderedDict
 from importlib.metadata import version
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 
 from yubal.utils.filename import format_playlist_filename
 
@@ -13,6 +15,13 @@ logger = logging.getLogger(__name__)
 
 # Get version from package metadata for User-Agent
 _VERSION = version("yubal")
+
+# The largest covers of YouTube are a few hundred kilobytes
+MAX_COVER_BYTES = 20 * 1024 * 1024
+
+# The cache lives as long as the process: in the server, without a bound, it
+# would keep every cover ever downloaded in memory.
+MAX_CACHED_COVERS = 64
 
 
 class CoverCache:
@@ -27,7 +36,7 @@ class CoverCache:
 
     def __init__(self) -> None:
         """Initialize an empty cover cache with thread lock."""
-        self._cache: dict[str, bytes] = {}
+        self._cache: OrderedDict[str, bytes] = OrderedDict()
         self._lock = threading.Lock()
 
     def fetch(self, url: str | None, timeout: float = 30.0) -> bytes | None:
@@ -49,6 +58,7 @@ class CoverCache:
         with self._lock:
             if url in self._cache:
                 logger.debug("Cover cache hit: %s", url)
+                self._cache.move_to_end(url)
                 return self._cache[url]
 
         # Fetch outside lock to avoid blocking other threads
@@ -57,6 +67,9 @@ class CoverCache:
         if data:
             with self._lock:
                 self._cache[url] = data
+                self._cache.move_to_end(url)
+                while len(self._cache) > MAX_CACHED_COVERS:
+                    self._cache.popitem(last=False)
 
         return data
 
@@ -70,16 +83,24 @@ class CoverCache:
         Returns:
             Cover image bytes or None if fetch failed.
         """
+        # urlopen would also read file: and ftp: URLs
+        if urlsplit(url).scheme not in ("http", "https"):
+            logger.warning("Not fetching cover from %s: not an http(s) URL", url)
+            return None
+
         try:
             request = urllib.request.Request(
                 url,
                 headers={"User-Agent": f"yubal/{_VERSION}"},
             )
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = response.read()
+                data = response.read(MAX_COVER_BYTES + 1)
+                if len(data) > MAX_COVER_BYTES:
+                    logger.warning("Cover at %s is too large, ignoring it", url)
+                    return None
                 logger.debug("Fetched cover: %s (%d bytes)", url, len(data))
                 return data
-        except (HTTPError, URLError, OSError, TimeoutError) as e:
+        except (HTTPError, URLError, OSError, TimeoutError, ValueError) as e:
             logger.warning("Failed to fetch cover from %s: %s", url, e)
             return None
 

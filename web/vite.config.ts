@@ -56,7 +56,9 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: `http://localhost:${process.env.YUBAL_API_PORT ?? "8000"}`,
-        changeOrigin: true,
+        // Keep the Host header of the browser: the API only takes requests
+        // whose Origin matches it (see OriginGuardMiddleware).
+        changeOrigin: false,
       },
     },
   },

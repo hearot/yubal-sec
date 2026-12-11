@@ -4,20 +4,20 @@
 /* Brand palette. `accent` is HeroUI's main semantic color (v2 `primary`);
    `secondary` is a project-owned color, since v3 dropped the token. */
 @theme {
-  --color-secondary: #5e409d;
+  --color-secondary: #24837b;
 }
 
 :root {
-  --accent: #24837b;
+  --accent: #5e409d;
   --accent-foreground: #ffffff;
-  --focus: #24837b;
+  --focus: #5e409d;
 }
 
 .dark {
-  --accent: #3aa99f;
+  --accent: #8b7ec8;
   --accent-foreground: #000000;
-  --focus: #3aa99f;
-  --color-secondary: #8b7ec8;
+  --focus: #8b7ec8;
+  --color-secondary: #3aa99f;
 }
 
 /* Icon-only row actions (job cards, subscription rows): no background at rest

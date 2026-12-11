@@ -5,7 +5,9 @@ const { button, span: spanTag } = van.tags;
 
 type ButtonPhase = "idle" | "loading" | "success" | "error";
 
-type ClickResult = { status: "success"; text?: string } | { status: "error" };
+type ClickResult =
+  | { status: "success"; text?: string }
+  | { status: "error"; text?: string };
 
 interface ActionButtonProps {
   icon?: string;
@@ -38,7 +40,7 @@ export function ActionButton({
       case "success":
         return overrideText.val ?? successText;
       case "error":
-        return errorText;
+        return overrideText.val ?? errorText;
     }
   });
 
@@ -60,12 +62,8 @@ export function ActionButton({
     if (resetTimer) clearTimeout(resetTimer);
     phase.val = "loading";
     const result = await onClick();
-    if (result.status === "success") {
-      overrideText.val = result.text ?? null;
-      phase.val = "success";
-    } else {
-      phase.val = "error";
-    }
+    overrideText.val = result.text ?? null;
+    phase.val = result.status;
   }
 
   van.derive(() => {

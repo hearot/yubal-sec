@@ -255,6 +255,19 @@ class TestIsSupportedUrl:
             "https://youtube.com/channel/abc",
             "https://youtube.com/browse/VLPLxyz",
             "not a url",
+            # IDs in links that are not YouTube's
+            "https://example.com/watch?v=abc123",
+            "https://example.com/playlist?list=PLtest",
+            "https://example.com/?next=https://music.youtube.com/watch?v=abc123",
+            "https://music.youtube.com.example.com/watch?v=abc123",
+            "https://music.youtube.com@example.com/watch?v=abc123",
+            "https://notyoutu.be/abc123",
+            # Not http(s)
+            "javascript:alert(1)//music.youtube.com/watch?v=abc123",
+            "file:///etc/passwd?list=PLtest",
+            "ftp://music.youtube.com/watch?v=abc123",
+            "music.youtube.com/watch?v=abc123",
+            "https://[invalid/watch?v=abc123",
         ],
     )
     def test_rejects_unsupported_urls(self, url: str) -> None:

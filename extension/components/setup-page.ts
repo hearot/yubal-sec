@@ -1,7 +1,7 @@
-import { healthCheck } from "@/lib/api";
+import { checkAccess } from "@/lib/api";
 import { CIRCLE_CHECK_ICON, INFO_ICON, WIFI_ICON } from "@/lib/icons";
 import { rawHtml } from "@/lib/raw-html";
-import { yubalUrl, yubalUrlDraft } from "@/lib/storage";
+import { yubalApiKey, yubalUrl, yubalUrlDraft } from "@/lib/storage";
 import van from "vanjs-core";
 import { Header } from "./header";
 
@@ -60,8 +60,37 @@ export function SetupPage({ showBack, onBack }: SetupPageProps) {
     }
   });
 
+  // Never kept as a draft: a secret should not sit in session storage
+  const keyInput = input({
+    type: "password",
+    autocomplete: "off",
+    spellcheck: false,
+    class:
+      "w-full rounded-lg border border-mist-700 bg-mist-900 px-3 py-2 font-mono text-sm text-mist-200 outline-none focus:border-primary-600",
+    placeholder: "yubal_…",
+  });
+
+  yubalApiKey.getValue().then((v: string | null) => {
+    if (v) (keyInput as HTMLInputElement).value = v;
+  });
+
+  function getKey() {
+    return (keyInput as HTMLInputElement).value.trim();
+  }
+
   function getUrl() {
     return (urlInput as HTMLInputElement).value.trim().replace(/\/+$/, "");
+  }
+
+  // The saved URL is used as a link target in the popup: only http(s), so
+  // that nothing like "javascript:" can ever be stored.
+  function isHttpUrl(value: string) {
+    try {
+      const { protocol } = new URL(value);
+      return protocol === "http:" || protocol === "https:";
+    } catch {
+      return false;
+    }
   }
 
   const saveBtn = button(
@@ -77,15 +106,16 @@ export function SetupPage({ showBack, onBack }: SetupPageProps) {
           statusClass.val = "text-xs text-red-400";
           return;
         }
-        try {
-          new URL(value);
-        } catch {
-          statusText.val = "Not a valid URL";
+        if (!isHttpUrl(value)) {
+          statusText.val = "Not a valid http(s) URL";
           statusClass.val = "text-xs text-red-400";
           return;
         }
         const ok = await testConnection(value);
         if (!ok) return;
+        const key = getKey();
+        if (key) await yubalApiKey.setValue(key);
+        else await yubalApiKey.removeValue();
         await yubalUrl.setValue(value);
         await yubalUrlDraft.removeValue();
         onBack();
@@ -100,7 +130,7 @@ export function SetupPage({ showBack, onBack }: SetupPageProps) {
   async function testConnection(value: string): Promise<boolean> {
     if (resetTimer) clearTimeout(resetTimer);
     testPhase.val = "loading";
-    const res = await healthCheck(value);
+    const res = await checkAccess({ url: value, apiKey: getKey() });
     if (res.ok) {
       testPhase.val = "success";
       resetTimer = setTimeout(() => {
@@ -108,10 +138,11 @@ export function SetupPage({ showBack, onBack }: SetupPageProps) {
       }, 2000);
       return true;
     }
-    testErrorMsg.val =
-      res.error === "network_error"
-        ? "Can't reach server"
-        : `Error: ${res.message}`;
+    testErrorMsg.val = {
+      unreachable: "Can't reach server",
+      key_required: "This server needs an API key",
+      key_invalid: "API key refused",
+    }[res.reason];
     testPhase.val = "error";
     return false;
   }
@@ -185,6 +216,23 @@ export function SetupPage({ showBack, onBack }: SetupPageProps) {
           },
           rawHtml(INFO_ICON),
           "yubal runs on 8000 by default",
+        ),
+      ),
+      div(
+        { class: "flex flex-col gap-1.5" },
+        label(
+          { class: "text-sm font-medium text-mist-200" },
+          "API key ",
+          span({ class: "font-normal text-mist-500" }, "(optional)"),
+        ),
+        keyInput,
+        span(
+          {
+            class:
+              "inline-flex items-center gap-1 text-xs text-mist-500 [&>svg]:size-3 [&>svg]:shrink-0",
+          },
+          rawHtml(INFO_ICON),
+          "Only for servers with a login: create one in yubal's web interface",
         ),
       ),
       () => p({ class: statusClass.val }, statusText.val),

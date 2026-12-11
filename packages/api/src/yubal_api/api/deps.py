@@ -79,14 +79,11 @@ LogBufferDep = Annotated[LogBuffer, Depends(_get_log_buffer)]
 # -- Settings dependencies --
 
 CookiesFileDep = Annotated[Path, Depends(lambda: get_settings().cookies_file)]
-YtdlpDirDep = Annotated[Path, Depends(lambda: get_settings().ytdlp_dir)]
 
 
 def _get_playlist_info_service() -> PlaylistInfoService:
     """Get playlist info service for fetching playlist metadata."""
-    settings = get_settings()
-    cookies_path = settings.cookies_file if settings.cookies_file.exists() else None
-    return PlaylistInfoService(cookies_path=cookies_path)
+    return PlaylistInfoService(cookies_path=get_settings().cookies_file)
 
 
 PlaylistInfoServiceDep = Annotated[

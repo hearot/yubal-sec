@@ -242,6 +242,12 @@ class TestAudioQuality:
         settings = _create_settings(audio_quality="5")
         assert settings.audio_quality == "5"
 
+    @pytest.mark.parametrize("invalid", ["best", "", "-1", "5.5", "0x10"])
+    def test_rejects_non_integer_audio_quality(self, invalid: str) -> None:
+        """Should fail at configuration time, not when services are created."""
+        with pytest.raises(ValidationError):
+            _create_settings(audio_quality=invalid)
+
 
 class TestLyricsSettings:
     """Tests for lyrics-related settings."""

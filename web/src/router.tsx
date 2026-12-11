@@ -3,6 +3,7 @@
 import { Footer } from "@/components/layout/footer";
 import { Header } from "@/components/layout/header";
 import { basePath } from "@/lib/base-path";
+import { AccessPage } from "@/pages/access";
 import { JobsPage } from "@/pages/jobs";
 import { SubscriptionsPage } from "@/pages/subscriptions";
 import { Toast } from "@heroui/react";
@@ -55,6 +56,16 @@ const subscriptionsRoute = createRoute({
   component: SubscriptionsPage,
 });
 
-const routeTree = rootRoute.addChildren([jobsRoute, subscriptionsRoute]);
+const accessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/access",
+  component: AccessPage,
+});
+
+const routeTree = rootRoute.addChildren([
+  jobsRoute,
+  subscriptionsRoute,
+  accessRoute,
+]);
 
 export const router = createRouter({ routeTree, basepath: basePath || "/" });

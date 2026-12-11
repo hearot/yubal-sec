@@ -251,9 +251,10 @@ class YTMusicClient:
         """Normalize playlist track fields before model validation."""
         normalized = dict(track)
 
-        # ytmusicapi may return null for artists on some tracks.
-        if normalized.get("artists") is None:
-            normalized["artists"] = []
+        # ytmusicapi may return null for artists and thumbnails on some tracks.
+        for key in ("artists", "thumbnails"):
+            if normalized.get(key) is None:
+                normalized[key] = []
 
         return normalized
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { LogEntry, LogLine } from "@/api/logs";
+import { useAuth } from "@/features/auth/auth-context";
 import { basePath } from "@/lib/base-path";
 
 const SSE_URL = `${basePath}/api/logs/sse`;
@@ -20,6 +21,11 @@ export interface UseLogsResult {
  * - Connection state tracking
  */
 export function useLogs(): UseLogsResult {
+  const { recheck } = useAuth();
+  const recheckRef = useRef(recheck);
+  useEffect(() => {
+    recheckRef.current = recheck;
+  }, [recheck]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [isOffline, setIsOffline] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -45,6 +51,9 @@ export function useLogs(): UseLogsResult {
         if (!mounted) return;
         setIsOffline(false);
         reconnectAttemptRef.current = 0;
+        // The server replays its whole buffer on every connection: start
+        // from scratch, or each reconnect would show every line again.
+        setLines([]);
       };
 
       eventSource.onmessage = (event) => {
@@ -63,6 +72,8 @@ export function useLogs(): UseLogsResult {
         if (!mounted) return;
         setIsOffline(true);
         eventSource.close();
+        // If the stream broke because the session ended, show the login page
+        void recheckRef.current();
 
         // Schedule reconnection with exponential backoff
         const delayIndex = Math.min(
