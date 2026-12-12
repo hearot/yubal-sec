@@ -7,7 +7,8 @@ import tailwindcss from "@tailwindcss/vite";
 function getVersion(): string {
   if (process.env.VITE_VERSION) return process.env.VITE_VERSION;
   try {
-    return execSync("git describe --tags --always", {
+    // Only the tags of yubal-sec itself: not ext-v… of the extension
+    return execSync('git describe --tags --match "v[0-9]*" --always', {
       encoding: "utf-8",
     }).trim();
   } catch {
@@ -31,7 +32,9 @@ function isRelease(): boolean {
     return process.env.VITE_IS_RELEASE === "true";
   }
   try {
-    execSync("git describe --tags --exact-match HEAD", { stdio: "ignore" });
+    execSync('git describe --tags --match "v[0-9]*" --exact-match HEAD', {
+      stdio: "ignore",
+    });
     return true;
   } catch {
     return false;

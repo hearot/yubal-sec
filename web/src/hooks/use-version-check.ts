@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isNewerRelease, isReleaseTag } from "@/lib/version";
 
 const CACHE_KEY = "yubal-version-check";
 const CACHE_DURATION_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -19,21 +20,14 @@ type CachedData = {
 type GitHubRelease = {
   tag_name: string;
   html_url: string;
+  draft: boolean;
+  prerelease: boolean;
 };
 
-function compareVersions(current: string, latest: string): boolean {
-  const normalize = (v: string) => v.replace(/^v/, "");
-  const currentParts = normalize(current).split(".").map(Number);
-  const latestParts = normalize(latest).split(".").map(Number);
-
-  for (let i = 0; i < Math.max(currentParts.length, latestParts.length); i++) {
-    const currentPart = currentParts[i] || 0;
-    const latestPart = latestParts[i] || 0;
-    if (latestPart > currentPart) return true;
-    if (currentPart > latestPart) return false;
-  }
-  return false;
-}
+// The releases of the extension (ext-v…) are in the same repository: the
+// latest of GitHub may be one of them, so look for the one of yubal-sec.
+const RELEASES_URL =
+  "https://api.github.com/repos/hearot/yubal-sec/releases?per_page=100";
 
 function getCachedVersionInfo(): VersionInfo | null {
   if (!__IS_RELEASE__) {
@@ -51,7 +45,7 @@ function getCachedVersionInfo(): VersionInfo | null {
         return {
           latestVersion: parsed.latestVersion,
           releaseUrl: parsed.releaseUrl,
-          updateAvailable: compareVersions(__VERSION__, parsed.latestVersion),
+          updateAvailable: isNewerRelease(__VERSION__, parsed.latestVersion),
         };
       }
     }
@@ -72,14 +66,18 @@ export function useVersionCheck(): { data: VersionInfo | null } {
 
     const controller = new AbortController();
 
-    fetch("https://api.github.com/repos/guillevc/yubal/releases/latest", {
+    fetch(RELEASES_URL, {
       signal: controller.signal,
     })
       .then((res) => {
         if (!res.ok) throw new Error("Failed to fetch");
-        return res.json() as Promise<GitHubRelease>;
+        return res.json() as Promise<GitHubRelease[]>;
       })
-      .then((release) => {
+      .then((releases) => {
+        const release = releases.find(
+          (r) => !r.draft && !r.prerelease && isReleaseTag(r.tag_name),
+        );
+        if (!release) throw new Error("No release of yubal-sec");
         const latestVersion = release.tag_name;
         const releaseUrl = release.html_url;
 
@@ -99,7 +97,7 @@ export function useVersionCheck(): { data: VersionInfo | null } {
         setData({
           latestVersion,
           releaseUrl,
-          updateAvailable: compareVersions(__VERSION__, latestVersion),
+          updateAvailable: isNewerRelease(__VERSION__, latestVersion),
         });
       })
       .catch((err) => {

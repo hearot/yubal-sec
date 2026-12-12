@@ -209,7 +209,8 @@ let
     ];
 
     env = {
-      VITE_VERSION = "v${version}";
+      # The packages keep the version of yubal, the interface says yubal-sec
+      VITE_VERSION = "v${version}-sec";
       VITE_COMMIT_SHA = rev;
       VITE_IS_RELEASE = "false";
     };

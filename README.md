@@ -29,6 +29,7 @@ yubal-sec tracks [guillevc/yubal](https://github.com/guillevc/yubal) and differs
 | **Compose defaults** | Port published on every network | Port on `127.0.0.1` only, capabilities dropped |
 | **Browser extension** | Published on Firefox Add-ons | Published in the releases of this repository, signed by Mozilla for Firefox, with an optional API key ([Browser extension](#-browser-extension)) |
 | **Clients** | — | `GET /api/sec` answers `{"ok": true}`, so that programs can tell the two apart |
+| **Versions** | `v0.11.0` | `v0.11.0-sec` for the release based on yubal 0.11.0, `v0.11.0-sec.1` and on for the ones of yubal-sec alone; its packages keep the version of yubal, `0.11.0` |
 
 Besides those:
 

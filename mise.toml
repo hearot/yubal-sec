@@ -231,13 +231,25 @@ run = "rm -rf .pytest_cache .ruff_cache packages/*/.pytest_cache web/dist web/no
 description = "Generate OpenAPI schema and TypeScript types"
 run = "uv run python scripts/generate_openapi.py"
 
+# The packages keep the version of the yubal they are based on (0.11.0), the
+# tag says it is yubal-sec (v0.11.0-sec). A release of yubal-sec alone, between
+# two of yubal, keeps the version and adds a revision: v0.11.0-sec.1.
 [tasks.version]
-description = "Bump version across all packages"
+description = "Bump version across all packages and tag the release"
 confirm = { message = "Bump version across all packages?", default = "no" }
-usage = 'arg "<version>" help="Version to bump to"'
+usage = '''
+arg "<version>" help="Version of yubal to bump to, like 0.11.0"
+arg "[revision]" help="Revision of yubal-sec on the same version, like 1"
+'''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+
+tag="v${usage_version?}-sec${usage_revision:+.${usage_revision}}"
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-sec(\.[0-9]+)?$ ]]; then
+  echo "Not a release tag: $tag" >&2
+  exit 1
+fi
 
 uv version --frozen --package yubal "${usage_version?}"
 uv version --frozen --package yubal-api "${usage_version?}"
@@ -249,7 +261,7 @@ mise run sync
 
 git add pyproject.toml packages/*/pyproject.toml uv.lock web/package.json web/bun.lock
 git diff --cached --quiet || git commit -m "chore: bump version to ${usage_version?}"
-git tag --message "Release v${usage_version?}" "v${usage_version?}"
+git tag --message "Release $tag" "$tag"
 '''
 
 [tasks.changelog]
