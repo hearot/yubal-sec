@@ -19,8 +19,8 @@ body = """
 trim = true
 
 [remote.github]
-owner = "guillevc"
-repo = "yubal"
+owner = "hearot"
+repo = "yubal-sec"
 
 [git]
 conventional_commits = true
