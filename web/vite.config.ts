@@ -1,4 +1,5 @@
 import { execSync } from "child_process";
+import { readFileSync } from "fs";
 import { resolve } from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -10,9 +11,15 @@ function getVersion(): string {
     // Only the tags of yubal-sec itself: not ext-v… of the extension
     return execSync('git describe --tags --match "v[0-9]*" --always', {
       encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
-    return "dev";
+    // No git, as in the builds of Docker Compose: the version of yubal the
+    // source is based on, the way the releases of yubal-sec show it
+    const pkg = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "package.json"), "utf-8"),
+    ) as { version: string };
+    return `v${pkg.version}-sec`;
   }
 }
 

@@ -1,5 +1,13 @@
 import { GithubIcon, KofiIcon } from "@/components/icons";
 
+// The release, the commit, or the releases when the build knows neither (as
+// the ones of Docker Compose, which build without git)
+const SOURCE_PATH = __IS_RELEASE__
+  ? `releases/tag/${__VERSION__}`
+  : __COMMIT_SHA__ === "dev"
+    ? "releases"
+    : `commit/${__COMMIT_SHA__}`;
+
 export function Footer() {
   return (
     <footer className="mx-auto max-w-5xl px-4 py-6">
@@ -57,7 +65,7 @@ export function Footer() {
           </a>
           {" · "}
           <a
-            href={`https://github.com/hearot/yubal-sec/${__IS_RELEASE__ ? `releases/tag/${__VERSION__}` : `commit/${__COMMIT_SHA__}`}`}
+            href={`https://github.com/hearot/yubal-sec/${SOURCE_PATH}`}
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-foreground hover:underline"

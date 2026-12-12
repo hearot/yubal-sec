@@ -1,7 +1,8 @@
 # Build frontend
 FROM oven/bun:1.4.5-alpine AS web-builder
 
-ARG VERSION=dev
+# Empty: without git, the build shows the version of package.json
+ARG VERSION=
 ARG COMMIT_SHA=dev
 ARG IS_RELEASE=false
 
