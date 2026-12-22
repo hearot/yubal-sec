@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import yt_dlp
+from mediafile import MediaFile
 from yt_dlp.utils import DownloadCancelled
 
 from yubal.client import YTMusicProtocol
@@ -21,6 +22,7 @@ from yubal.models.enums import DownloadStatus, MatchResult, SkipReason
 from yubal.models.progress import DownloadProgress
 from yubal.models.results import DownloadResult
 from yubal.models.track import TrackMetadata
+from yubal.services.library_index import LibraryIndex
 from yubal.services.lyrics import (
     LrclibFetcher,
     LyricsFetcher,
@@ -29,6 +31,7 @@ from yubal.services.lyrics import (
     YouTubeMusicLyricsFetcher,
 )
 from yubal.services.tagging_service import AudioFileTaggingService
+from yubal.utils.atomic import publish_new_file, write_if_changed
 from yubal.utils.cover import fetch_cover
 from yubal.utils.filename import (
     build_track_path,
@@ -428,6 +431,11 @@ class DownloadService:
         """
         self._config = config
         self._downloader = downloader or YTDLPDownloader(config, cookies_path)
+        self._index = (
+            LibraryIndex(config.index_path, config.base_path)
+            if config.index_path
+            else None
+        )
         self._tagger = AudioFileTaggingService()
         self._lyrics_service: LyricsServiceProtocol | None = (
             lyrics_service
@@ -462,6 +470,8 @@ class DownloadService:
         self,
         tracks: list[TrackMetadata],
         cancel_token: CancelToken | None = None,
+        *,
+        retry_ids: set[str] | None = None,
     ) -> Iterator[DownloadProgress]:
         """Download multiple tracks with progress updates.
 
@@ -505,13 +515,19 @@ class DownloadService:
                 },
             )
 
-            result = self.download_track(track, cancel_token=cancel_token)
+            result = self.download_track(
+                track,
+                cancel_token=cancel_token,
+                reuse_only=retry_ids is not None and track.video_id not in retry_ids,
+            )
             yield DownloadProgress(current=i + 1, total=total, result=result)
 
     def download_track(
         self,
         track: TrackMetadata,
         cancel_token: CancelToken | None = None,
+        *,
+        reuse_only: bool = False,
     ) -> DownloadResult:
         """Download a single track with metadata tagging.
 
@@ -545,7 +561,35 @@ class DownloadService:
 
         # Skip existing files (with_suffix breaks on dots in filename)
         expected = Path(f"{output_path}.{self._config.codec.value}")
-        if expected.exists():
+        indexed = (
+            self._index.lookup(video_id, self._config.codec.value)
+            if self._index
+            else None
+        )
+        inspection = None
+        if indexed:
+            if indexed.unchanged:
+                inspection = (indexed.verified, indexed.cover)
+                expected = indexed.path
+            else:
+                # ReplayGain and user edits can both change a file between runs.
+                verified, cover = self._inspect(indexed.path, track)
+                if verified:
+                    expected = indexed.path
+                    inspection = verified, cover
+        try:
+            if expected.is_symlink() or not expected.resolve().is_relative_to(
+                self._config.base_path.resolve()
+            ):
+                raise ValueError("Unsafe output path")
+        except (OSError, ValueError, RuntimeError):
+            return DownloadResult(
+                track=track,
+                status=DownloadStatus.FAILED,
+                error="Unsafe output path",
+                video_id_used=video_id,
+            )
+        if expected.is_file():
             logger.info(
                 "Skipped (%s): '%s'",
                 SkipReason.FILE_EXISTS.label,
@@ -553,23 +597,50 @@ class DownloadService:
                 extra={"status": "skipped", "file_path": str(expected)},
             )
             # Still fetch lyrics for existing files that don't have them yet
-            self._fetch_and_save_lyrics(expected, track)
+            verified, has_cover = inspection or self._inspect(expected, track)
+            written = 0 if reuse_only else self._fetch_and_save_lyrics(expected, track)
+            if self._index and (not indexed or not indexed.unchanged or written):
+                self._index.record(
+                    track,
+                    expected,
+                    verified=verified,
+                    cover=has_cover,
+                    downloaded=bool(indexed and indexed.unchanged),
+                )
             return DownloadResult(
                 track=track,
                 status=DownloadStatus.SKIPPED,
                 output_path=expected,
                 video_id_used=video_id,
                 skip_reason=SkipReason.FILE_EXISTS,
+                verified=verified,
+                lyrics_written=written,
             )
 
+        if reuse_only:
+            return DownloadResult(
+                track=track,
+                status=DownloadStatus.SKIPPED,
+                skip_reason=SkipReason.NOT_REQUESTED,
+            )
         try:
-            actual_path = self._downloader.download(video_id, output_path, cancel_token)
-
-            # Tag the downloaded file with metadata
-            self._apply_metadata_tags(actual_path, track)
-
-            # Fetch and save lyrics (non-fatal, logged at DEBUG)
-            self._fetch_and_save_lyrics(actual_path, track)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix=".yubal-", dir=output_path.parent
+            ) as stage:
+                staged = self._downloader.download(
+                    video_id, Path(stage) / output_path.name, cancel_token
+                )
+                tagged, cover = self._apply_metadata_tags(staged, track)
+                if cancel_token and cancel_token.is_cancelled:
+                    raise CancellationError("Download cancelled")
+                publish_new_file(staged, expected)
+            actual_path = expected
+            written = self._fetch_and_save_lyrics(actual_path, track)
+            if self._index:
+                self._index.record(
+                    track, actual_path, verified=tagged, cover=cover, downloaded=True
+                )
 
             logger.info(
                 "Downloaded: '%s'",
@@ -582,6 +653,8 @@ class DownloadService:
                 status=DownloadStatus.SUCCESS,
                 output_path=actual_path,
                 video_id_used=video_id,
+                verified=True,
+                lyrics_written=written,
             )
         except DownloadError as e:
             logger.error("Track '%s' failed: %s", track.title, e)
@@ -685,7 +758,28 @@ class DownloadService:
     # METADATA TAGGING - Embed ID3/MP4 tags and cover art
     # ============================================================================
 
-    def _apply_metadata_tags(self, path: Path, track: TrackMetadata) -> None:
+    @staticmethod
+    def _inspect(path: Path, track: TrackMetadata) -> tuple[bool, bool]:
+        try:
+            audio = MediaFile(path)
+            identity = getattr(audio, "youtube_video_id", None)
+            matches = (
+                identity == track.video_id
+                if identity
+                else (
+                    audio.title == track.title
+                    and audio.album == track.album
+                    and audio.track == track.track_number
+                    and audio.albumartist == track.album_artist
+                )
+            )
+            return bool(matches and audio.length > 0), bool(audio.art)
+        except Exception:
+            return False, False
+
+    def _apply_metadata_tags(
+        self, path: Path, track: TrackMetadata
+    ) -> tuple[bool, bool]:
         """Apply ID3/MP4 metadata tags and embed cover art to audio file.
 
         Downloads the cover art from YouTube and embeds it along with all track
@@ -703,14 +797,16 @@ class DownloadService:
         try:
             cover = fetch_cover(track.cover_url)
             self._tagger.apply_metadata_tags(path, track, cover)
+            return True, bool(cover)
         except Exception as e:
             logger.exception("Failed to tag %s: %s", path, e)
+            return False, False
 
     # ============================================================================
     # LYRICS FETCHING - Fetch and save synced lyrics from lrclib.net
     # ============================================================================
 
-    def _fetch_and_save_lyrics(self, path: Path, track: TrackMetadata) -> None:
+    def _fetch_and_save_lyrics(self, path: Path, track: TrackMetadata) -> int:
         """Fetch lyrics from lrclib.net and save as .lrc file.
 
         Fetches synced lyrics using track title, primary artist, and duration.
@@ -725,29 +821,38 @@ class DownloadService:
             path: Path to the audio file.
             track: Track metadata (must have duration_seconds).
         """
-        if not self._lyrics_service or not track.duration_seconds:
-            return
-
-        # Skip if .lrc file already exists
-        lrc_path = path.with_suffix(".lrc")
-        if lrc_path.exists():
-            logger.debug("Lyrics already exist: %s", lrc_path)
-            return
-
-        # Use primary artist for lrclib.net lookup (joined artists reduce match rate).
-        # video_id enables the YouTube Music fallback when lrclib has no match.
+        service = self._lyrics_service
+        if not service or not track.duration_seconds:
+            return 0
+        lrc = path.with_suffix(".lrc")
+        yaml_path = path.with_suffix(".yaml")
+        want_words = self._config.word_synced_lyrics and not yaml_path.exists()
+        if lrc.exists() and not want_words:
+            return 0
+        written = 0
         try:
-            lyrics = self._lyrics_service.fetch_lyrics(
-                title=track.title,
-                artist=track.artists[0],
-                duration_seconds=track.duration_seconds,
-                video_id=track.video_id,
-            )
-
-            if lyrics:
-                lrc_path = self._lyrics_service.save_lyrics(lyrics, path)
-                logger.debug("Saved lyrics: %s", lrc_path)
+            if isinstance(service, LyricsService):
+                lyrics, words = service.lookup(
+                    track.title,
+                    track.artists[0],
+                    track.duration_seconds,
+                    track.video_id,
+                    track.album,
+                    want_words,
+                )
+            else:
+                lyrics = service.fetch_lyrics(
+                    title=track.title,
+                    artist=track.artists[0],
+                    duration_seconds=track.duration_seconds,
+                    video_id=track.video_id,
+                )
+                words = None
+            if lyrics and not lrc.exists():
+                service.save_lyrics(lyrics, path)
+                written += int(lrc.is_file())
+            if want_words and words:
+                written += write_if_changed(yaml_path, words.encode(), overwrite=False)
         except Exception:
-            # Network errors, an answer that is not JSON, a file that cannot
-            # be written: the track itself is fine.
             logger.debug("Failed to fetch lyrics for '%s'", track.title, exc_info=True)
+        return written

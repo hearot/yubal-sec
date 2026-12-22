@@ -6,10 +6,18 @@ supported by most media players.
 
 import logging
 from os.path import relpath
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from yubal.models.track import TrackMetadata
-from yubal.utils.filename import format_playlist_filename
+from yubal.utils.atomic import write_if_changed
+from yubal.utils.playlist import (
+    COVER_PREFIX,
+    ID_PREFIX,
+    cover_checksum,
+    is_library_track,
+    playlist_header,
+    playlist_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +27,40 @@ def _single_line(text: str) -> str:
     return " ".join(text.splitlines()).strip()
 
 
+def published_playlist(
+    base_path: Path, m3u: Path | None
+) -> tuple[str | None, list[str]]:
+    """Return the published name and ordered music-root-relative paths.
+
+    Read the actual playlist because a partial run may have kept an earlier one.
+    Never export a reference outside the library.
+    """
+    root = base_path.resolve()
+    if not m3u or not is_library_track(m3u, root) or not m3u.is_file():
+        return None, []
+    title = None
+    entries = []
+    with m3u.open(encoding="utf-8-sig", errors="replace") as stream:
+        for line in stream:
+            line = line.rstrip("\r\n")
+            if line.startswith("#PLAYLIST:"):
+                title = line.removeprefix("#PLAYLIST:")
+            elif line and not line.startswith("#"):
+                if PureWindowsPath(line).anchor or "://" in line:
+                    continue
+                path = m3u.parent / line.replace("\\", "/")
+                if is_library_track(path, root):
+                    entries.append(path.resolve().relative_to(root).as_posix())
+    return title, entries
+
+
 def generate_m3u(
     tracks: list[tuple[TrackMetadata, Path]],
     m3u_path: Path,
     playlist_name: str,
+    *,
+    playlist_id: str | None = None,
+    cover_digest: str | None = None,
 ) -> str:
     """Generate M3U playlist content with paths relative to the M3U file location.
 
@@ -51,6 +89,10 @@ def generate_m3u(
         ../Artist/2024 - Album/01 - Song.opus
     """
     lines = ["#EXTM3U", f"#PLAYLIST:{_single_line(playlist_name)}"]
+    if playlist_id:
+        lines.append(f"{ID_PREFIX}{_single_line(playlist_id)}")
+    if cover_digest:
+        lines.append(f"{COVER_PREFIX}{_single_line(cover_digest)}")
 
     for track, file_path in tracks:
         # Get duration from track metadata, use -1 if unknown
@@ -70,7 +112,10 @@ def generate_m3u(
         except ValueError:
             # Fall back to absolute if on different drives (Windows)
             relative_path = str(file_path)
-        lines.append(relative_path)
+        entry = Path(relative_path).as_posix()
+        if "\r" in entry or "\n" in entry:
+            raise ValueError("Invalid multiline M3U path")
+        lines.append(f"./{entry}" if entry.startswith("#") else entry)
 
     # Ensure trailing newline
     return "\n".join(lines) + "\n"
@@ -83,6 +128,8 @@ def write_m3u(
     tracks: list[tuple[TrackMetadata, Path]],
     *,
     ascii_filenames: bool = False,
+    playlists_dir: str = "_Playlists",
+    changed: set[Path] | None = None,
 ) -> Path:
     """Write an M3U playlist file to the Playlists folder.
 
@@ -107,18 +154,31 @@ def write_m3u(
         >>> print(m3u_path)
         /music/_Playlists/My Favorites [z123abc].m3u
     """
-    # Create _Playlists directory
-    playlists_dir = base_path / "_Playlists"
-    playlists_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build M3U file path with ID suffix
-    filename = format_playlist_filename(
-        playlist_name, playlist_id, ascii_filenames=ascii_filenames
+    m3u_path = playlist_path(
+        base_path,
+        playlist_name,
+        playlist_id,
+        ascii_filenames=ascii_filenames,
+        playlists_dir=playlists_dir,
     )
-    m3u_path = playlists_dir / f"{filename}.m3u"
 
-    # Generate and write content
-    content = generate_m3u(tracks, m3u_path, playlist_name)
-    m3u_path.write_text(content, encoding="utf-8")
+    root = base_path.resolve()
+    if not all(is_library_track(path, root) for _, path in tracks):
+        raise ValueError("Invalid track path or track outside the library")
+    cover = m3u_path.with_suffix(".jpg")
+    digest = (
+        cover_checksum(cover)
+        if changed and cover in changed
+        else playlist_header(m3u_path).cover_digest
+    )
+    content = generate_m3u(
+        tracks,
+        m3u_path,
+        playlist_name,
+        playlist_id=playlist_id,
+        cover_digest=digest,
+    )
+    if write_if_changed(m3u_path, content.encode()) and changed is not None:
+        changed.add(m3u_path)
 
     return m3u_path

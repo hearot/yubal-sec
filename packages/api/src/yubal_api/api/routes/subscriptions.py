@@ -59,7 +59,9 @@ def create_subscription(
     service: SubscriptionServiceDep,
 ) -> SubscriptionResponse:
     """Create a new subscription."""
-    created = service.create(str(data.url), data.max_items)
+    created = service.create(
+        str(data.url), data.max_items, list(dict.fromkeys(data.smart_playlists))
+    )
     return SubscriptionResponse.model_validate(created)
 
 
@@ -70,7 +72,9 @@ def update_subscription(
     service: SubscriptionServiceDep,
 ) -> SubscriptionResponse:
     """Update a subscription."""
-    subscription = service.update(subscription_id, data.model_dump(exclude_unset=True))
+    subscription = service.update(
+        subscription_id, data.model_dump(exclude_unset=True, exclude_none=True)
+    )
     return SubscriptionResponse.model_validate(subscription)
 
 

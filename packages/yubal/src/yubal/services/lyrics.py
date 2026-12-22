@@ -1,16 +1,20 @@
 """Lyrics fetching service with composable sources (lrclib, YouTube Music)."""
 
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
+import yaml
 from ytmusicapi.exceptions import YTMusicError
 from ytmusicapi.models.lyrics import LyricLine
 
 from yubal.client import YTMusicProtocol
+from yubal.utils.atomic import write_if_changed
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +31,7 @@ class LyricsQuery:
     artist: str
     duration_seconds: int
     video_id: str | None = None
+    album: str | None = None
 
 
 class LyricsFetcher(Protocol):
@@ -60,6 +65,46 @@ class LyricsServiceProtocol(Protocol):
         ...
 
 
+def _word_timing(data: dict[str, Any]) -> str | None:
+    raw = data.get("lyricsfile")
+    if (
+        data.get("hasWordSync") is not True
+        or not isinstance(raw, str)
+        or len(raw.encode()) > 1024 * 1024
+    ):
+        return None
+    try:
+        # Alias expansion is unnecessary for lyrics and could amplify input.
+        if any(
+            isinstance(event, yaml.AliasEvent)
+            for event in yaml.parse(raw, Loader=yaml.SafeLoader)
+        ):
+            return None
+        document = yaml.safe_load(raw)
+        if str(document.get("version")) != "1.0":
+            return None
+        found = False
+        for line in document["lines"]:
+            for word in line.get("words") or []:
+                if (
+                    not isinstance(word["start_ms"], int)
+                    or word["start_ms"] < 0
+                    or not isinstance(word["text"], str)
+                ):
+                    return None
+                found = True
+        return raw if found else None
+    except (
+        yaml.YAMLError,
+        ValueError,
+        KeyError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+    ):
+        return None
+
+
 class LrclibFetcher:
     """Fetches synced lyrics from lrclib.net.
 
@@ -71,6 +116,7 @@ class LrclibFetcher:
     name = "lrclib"
     LRCLIB_API = "https://lrclib.net/api/get"
     TIMEOUT = 10  # seconds
+    _resume_at = 0.0
 
     def fetch(self, query: LyricsQuery) -> str | None:
         """Fetch synced lyrics for a track from lrclib.net.
@@ -79,41 +125,57 @@ class LrclibFetcher:
             LRC-formatted lyrics string if found, None otherwise.
             Returns synced lyrics if available, falls back to plain lyrics.
         """
+        return self.lookup(query, False)[0]
+
+    def lookup(self, query: LyricsQuery, words: bool) -> tuple[str | None, str | None]:
+        if time.monotonic() < self._resume_at:
+            return None, None
         params = {
             "track_name": query.title,
             "artist_name": query.artist,
             "duration": query.duration_seconds,
         }
 
+        if query.album:
+            params["album_name"] = query.album
         try:
             response = httpx.get(
                 self.LRCLIB_API,
                 params=params,
+                headers={
+                    "User-Agent": f"Yubal v{version('yubal')} (https://github.com/hearot/yubal-sec)"
+                },
                 timeout=self.TIMEOUT,
             )
 
+            if response.status_code == 429:
+                delay = response.headers.get("Retry-After", "60")
+                LrclibFetcher._resume_at = time.monotonic() + (
+                    int(delay) if delay.isdecimal() else 60
+                )
+                return None, None
             if response.status_code == 404:
                 logger.debug(
                     "No lrclib lyrics for '%s' by %s",
                     query.title,
                     query.artist,
                 )
-                return None
+                return None, None
 
             response.raise_for_status()
             data = response.json()
 
             lyrics = data.get("syncedLyrics") or data.get("plainLyrics")
 
-            if not lyrics:
+            if not lyrics and not words:
                 logger.debug(
                     "Empty lrclib lyrics response for '%s' by %s",
                     query.title,
                     query.artist,
                 )
-                return None
+                return None, None
 
-            return lyrics
+            return lyrics, _word_timing(data) if words else None
 
         except httpx.TimeoutException:
             logger.debug(
@@ -121,7 +183,7 @@ class LrclibFetcher:
                 query.title,
                 query.artist,
             )
-            return None
+            return None, None
         except httpx.HTTPStatusError as e:
             logger.debug(
                 "lrclib lyrics HTTP error for '%s' by %s: %s",
@@ -129,7 +191,7 @@ class LrclibFetcher:
                 query.artist,
                 e,
             )
-            return None
+            return None, None
         except httpx.RequestError as e:
             logger.debug(
                 "lrclib lyrics request error for '%s' by %s: %s",
@@ -137,7 +199,7 @@ class LrclibFetcher:
                 query.artist,
                 e,
             )
-            return None
+            return None, None
 
 
 def _format_lrc_timestamp(ms: int) -> str:
@@ -255,14 +317,30 @@ class LyricsService:
         - miss with more sources: "No lyrics from <source> ..., falling back to <next>"
         - all miss: "No lyrics found for '<title>' by <artist> (tried: <sources>)"
         """
+        return self.lookup(title, artist, duration_seconds, video_id, None, False)[0]
+
+    def lookup(
+        self,
+        title: str,
+        artist: str,
+        duration_seconds: int,
+        video_id: str | None,
+        album: str | None,
+        words: bool,
+    ) -> tuple[str | None, str | None]:
+        timing = None
         query = LyricsQuery(
             title=title,
             artist=artist,
             duration_seconds=duration_seconds,
             video_id=video_id,
+            album=album,
         )
         for i, fetcher in enumerate(self._fetchers):
-            lyrics = fetcher.fetch(query)
+            if isinstance(fetcher, LrclibFetcher):
+                lyrics, timing = fetcher.lookup(query, words)
+            else:
+                lyrics = fetcher.fetch(query)
             if lyrics is not None:
                 logger.info(
                     "Found lyrics from %s for '%s' by %s",
@@ -270,7 +348,7 @@ class LyricsService:
                     title,
                     artist,
                 )
-                return lyrics
+                return lyrics, timing
 
             remaining = self._fetchers[i + 1 :]
             if remaining:
@@ -290,7 +368,7 @@ class LyricsService:
                 artist,
                 sources,
             )
-        return None
+        return None, timing
 
     def save_lyrics(self, lyrics: str, audio_path: Path) -> Path:
         """Save lyrics to an LRC file alongside the audio file.
@@ -302,5 +380,5 @@ class LyricsService:
             Path to the saved .lrc file.
         """
         lrc_path = audio_path.with_suffix(".lrc")
-        lrc_path.write_text(lyrics, encoding="utf-8")
+        write_if_changed(lrc_path, lyrics.encode(), overwrite=False)
         return lrc_path

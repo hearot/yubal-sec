@@ -39,12 +39,19 @@ class TrackMetadata(BaseModel):
     source_video_id: str = ""
     omv_video_id: str | None = None
     atv_video_id: str | None = None
+    youtube_album_id: str | None = None
     title: str
     artists: list[str]
     album: str
     album_artists: list[str]
     track_number: int | None = None
     total_tracks: int | None = None
+    album_type: str | None = None
+    artist_cover_url: str | None = None
+    disc_number: int | None = None
+    is_explicit: bool | None = None
+    composers: list[str] = Field(default_factory=list)
+    producers: list[str] = Field(default_factory=list)
     year: str | None = None
     cover_url: str | None = None
     video_type: VideoType | None = None

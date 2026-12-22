@@ -1,0 +1,43 @@
+---
+# Optional overlay for compose.yaml. See docs/navidrome-worker.md.
+services:
+  yubal:
+    environment:
+      YUBAL_LIBRARY_IMPORT_ENABLED: "true"
+      YUBAL_IMPORT_KEY_FILE: /run/secrets/yubal-import-key
+    secrets:
+      - yubal-import-key
+
+  yubal-navidrome:
+    image: yubal:local
+    entrypoint: ["/app/.venv/bin/yubal-navidrome"]
+    command: []
+    user: "${NAVIDROME_WORKER_UID:-10001}:${NAVIDROME_WORKER_GID:-10001}"
+    depends_on:
+      - yubal
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      YUBAL_URL: ${YUBAL_URL:-http://yubal:8000}
+      YUBAL_IMPORT_KEY_FILE: /run/secrets/yubal-import-key
+      NAVIDROME_API_KEY_FILE: /run/secrets/navidrome-api-key
+      NAVIDROME_URL: ${NAVIDROME_URL:?Set the Navidrome base URL}
+      NAVIDROME_PUBLIC_URL: ${NAVIDROME_PUBLIC_URL:-}
+      NAVIDROME_MUSIC_ROOT: ${NAVIDROME_MUSIC_ROOT:-}
+      NAVIDROME_LIBRARY_ID: ${NAVIDROME_LIBRARY_ID:-}
+      NAVIDROME_SETTLE_SECONDS: ${NAVIDROME_SETTLE_SECONDS:-30}
+      NAVIDROME_SCAN_TIMEOUT_SECONDS: ${NAVIDROME_SCAN_TIMEOUT_SECONDS:-600}
+    secrets:
+      - yubal-import-key
+      - navidrome-api-key
+    read_only: true
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  yubal-import-key:
+    file: ${YUBAL_IMPORT_KEY_FILE:?Set the path to the dedicated Yubal import key}
+  navidrome-api-key:
+    file: ${NAVIDROME_API_KEY_FILE:?Set the path to the Navidrome player key}

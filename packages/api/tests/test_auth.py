@@ -119,6 +119,14 @@ def make_client(
     def create_job() -> dict[str, str]:
         return {"id": "1"}
 
+    @protected.delete("/jobs/{job_id}")
+    def delete_job(job_id: str) -> str:
+        return job_id
+
+    @protected.post("/jobs/{job_id}/retry")
+    def retry_job(job_id: str) -> str:
+        return job_id
+
     api.include_router(protected)
     app.include_router(api)
 
@@ -1026,3 +1034,18 @@ class TestAuthSettings:
         monkeypatch.setenv("YUBAL_AUTH", value)
 
         assert Settings().auth is False
+
+
+def test_file_keys_are_limited_to_their_roles(db: Engine) -> None:
+    service = AuthService(
+        db, scoped_keys={"bot-secret": "bot", "worker-secret": "import"}
+    )
+    with make_client(service) as client:
+        client.headers.update({"X-API-Key": "worker-secret"})
+        assert client.get("/api/jobs").status_code == 200
+        assert client.post("/api/jobs").status_code == 403
+        client.headers.update({"X-API-Key": "bot-secret"})
+        assert client.post("/api/jobs").status_code == 200
+        assert client.post("/api/jobs/123/retry").status_code == 200
+        assert client.delete("/api/jobs/123").status_code == 403
+        assert client.get("/api/auth/keys").status_code == 403

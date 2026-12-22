@@ -1,33 +1,43 @@
-"""Playlist artifacts service for generating M3U and cover files."""
+"""Publish playlist sidecars after processing the music files."""
 
-import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import Protocol
 
 from yubal.lib.m3u import write_m3u
+from yubal.lib.smart_playlists import PRESETS, write_smart_playlists
 from yubal.models.enums import ContentKind, DownloadStatus
 from yubal.models.results import DownloadResult
 from yubal.models.track import PlaylistInfo, TrackMetadata
-from yubal.utils.cover import write_playlist_cover
+from yubal.utils.atomic import write_if_changed
+from yubal.utils.cover import fetch_cover, write_playlist_cover
+from yubal.utils.playlist import (
+    PlaylistHeader,
+    is_library_track,
+    playlist_header,
+    playlist_path,
+)
 
-logger = logging.getLogger(__name__)
 
-
-class ArtifactPaths(NamedTuple):
-    """Paths to generated playlist artifacts.
-
-    NamedTuple so callers can destructure: ``m3u, cover = composer.compose(...)``
-    """
+@dataclass(frozen=True)
+class ArtifactPaths:
+    """Published artifacts, including files left intact from an earlier run."""
 
     m3u: Path | None = None
     cover: Path | None = None
+    changed: frozenset[Path] = frozenset()
+    preserved: bool = False
+    partial: bool = False
+
+    def __iter__(self) -> Iterator[Path | None]:
+        """Keep supporting `m3u, cover = composer.compose(...)`."""
+        yield self.m3u
+        yield self.cover
 
 
 class PlaylistArtifactsProtocol(Protocol):
-    """Protocol for playlist artifact generation services.
-
-    Enables dependency injection and testing of artifact generation.
-    """
+    """Protocol for playlist artifact generation services."""
 
     def compose(
         self,
@@ -38,44 +48,27 @@ class PlaylistArtifactsProtocol(Protocol):
         generate_m3u: bool = True,
         save_cover: bool = True,
         skip_album_m3u: bool = True,
+        partial: bool = False,
     ) -> ArtifactPaths:
         """Generate playlist artifacts (M3U file and cover image)."""
         ...
 
 
 class PlaylistArtifactsService:
-    """Service for generating playlist artifacts (M3U files and covers).
+    """Keep the last published playlist on incomplete extractions or downloads."""
 
-    Pipeline Overview:
-    ==================
-    1. compose() - Main entry point: orchestrates M3U and cover generation
-                   based on configuration flags and content type
-    2. _collect_successful_tracks_for_playlist() - Filters download results
-                   to include only successful and skipped tracks (both should
-                   appear in the final playlist)
-    3. Delegates to utility functions (write_m3u, write_playlist_cover) for
-       actual file generation
-
-    This service is stateless and operates purely on the results of completed
-    downloads. It does not perform any downloads or API calls itself.
-
-    Example:
-        >>> composer = PlaylistArtifactsService()
-        >>> artifacts = composer.compose(
-        ...     base_path=Path("./music"),
-        ...     playlist_info=playlist_info,
-        ...     results=download_results,
-        ... )
-        >>> artifacts.m3u   # Path or None
-        >>> artifacts.cover  # Path or None
-    """
-
-    def __init__(self, *, ascii_filenames: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        ascii_filenames: bool = False,
+        playlists_dir: str = "_Playlists",
+        smart_playlists: list[str] | None = None,
+    ) -> None:
         self._ascii_filenames = ascii_filenames
-
-    # ============================================================================
-    # PUBLIC API - Main entry point for playlist artifact generation
-    # ============================================================================
+        self._playlists_dir = playlists_dir
+        self._smart_playlists = smart_playlists
+        if set(smart_playlists or []) - PRESETS.keys():
+            raise ValueError("Unsupported smart playlist preset")
 
     def compose(
         self,
@@ -86,191 +79,158 @@ class PlaylistArtifactsService:
         generate_m3u: bool = True,
         save_cover: bool = True,
         skip_album_m3u: bool = True,
+        partial: bool = False,
     ) -> ArtifactPaths:
-        """Generate playlist artifacts (M3U file and cover image) from downloads.
-
-        This is the main composition pipeline. It takes completed download results
-        and generates two types of artifacts:
-        1. M3U playlist file - Contains relative paths to all tracks
-        2. Playlist cover image - Saved as a sidecar JPEG file
-
-        Why skip album M3U: Albums already have an inherent folder structure
-        (one folder per album with all tracks inside). An M3U file is redundant
-        for albums but valuable for curated playlists where tracks come from
-        different albums and folders.
-
-        Why include skipped tracks: Both SUCCESS and SKIPPED tracks should appear
-        in the playlist. SKIPPED means the file already existed and was not
-        re-downloaded, but it's still part of the playlist.
-
-        Args:
-            base_path: Base directory for output files.
-            playlist_info: Playlist metadata (title, cover URL, content type).
-            results: Download results with output paths and status.
-            generate_m3u: Whether to generate M3U playlist file.
-            save_cover: Whether to save playlist cover image.
-            skip_album_m3u: Skip M3U generation for album playlists
-                (they already have their own folder structure).
-
-        Returns:
-            ArtifactPaths with m3u and cover paths. Either may be None if
-            not generated, not configured, or if generation failed.
-        """
-        m3u_path: Path | None = None
-        cover_path: Path | None = None
-
-        playlist_name = playlist_info.title or "Untitled Playlist"
-
-        # Generate M3U playlist
-        if generate_m3u:
-            m3u_path = self._generate_m3u_if_needed(
-                base_path=base_path,
-                playlist_name=playlist_name,
-                playlist_info=playlist_info,
-                results=results,
-                skip_album_m3u=skip_album_m3u,
-            )
-
-        # Save playlist cover
-        if save_cover:
-            cover_path = self._save_cover_if_available(
-                base_path=base_path,
-                playlist_name=playlist_name,
-                playlist_info=playlist_info,
-            )
-
-        return ArtifactPaths(m3u=m3u_path, cover=cover_path)
-
-    # ============================================================================
-    # M3U GENERATION - Create playlist file with track paths
-    # ============================================================================
-
-    def _generate_m3u_if_needed(
-        self,
-        base_path: Path,
-        playlist_name: str,
-        playlist_info: PlaylistInfo,
-        results: list[DownloadResult],
-        skip_album_m3u: bool,
-    ) -> Path | None:
-        """Generate M3U playlist file if appropriate for this content type.
-
-        Why skip albums: Albums have an inherent folder structure with all tracks
-        in a single directory. An M3U file is redundant for albums but valuable
-        for curated playlists where tracks span multiple albums/folders.
-
-        Args:
-            base_path: Base directory for output files.
-            playlist_name: Name to use for the M3U file.
-            playlist_info: Playlist metadata (content type, etc.).
-            results: Download results to include in M3U.
-            skip_album_m3u: Whether to skip M3U generation for albums.
-
-        Returns:
-            Path to generated M3U file, or None if skipped/failed/no tracks.
-        """
-        # Skip albums if configured (they have inherent folder structure)
-        if skip_album_m3u and playlist_info.kind == ContentKind.ALBUM:
-            logger.debug("Skipping M3U for album: %s", playlist_info.playlist_id)
-            return None
-
-        # Skip single tracks (M3U is for playlists, not individual tracks)
+        """Publish available tracks on first sync, protect an earlier M3U on failure."""
         if playlist_info.kind == ContentKind.TRACK:
-            logger.debug("Skipping M3U for single track: %s", playlist_info.playlist_id)
-            return None
+            return ArtifactPaths()
 
         tracks = self._collect_successful_tracks_for_playlist(results)
-        if not tracks:
-            logger.debug("No tracks available for M3U generation")
-            return None
+        root = base_path.resolve()
+        tracks = [
+            (track, path) for track, path in tracks if is_library_track(path, root)
+        ]
+        partial = (
+            partial
+            or bool(playlist_info.unavailable_tracks)
+            or not tracks
+            or len(tracks) != len(results)
+        )
+        name = playlist_info.title or "Untitled Playlist"
+        playlist_id = playlist_info.playlist_id
+        album = playlist_info.kind == ContentKind.ALBUM
+        generate_m3u = generate_m3u and not (album and skip_album_m3u)
 
-        m3u_path = write_m3u(
-            base_path,
-            playlist_name,
-            playlist_info.playlist_id,
-            tracks,
-            ascii_filenames=self._ascii_filenames,
+        if generate_m3u:
+            existing = playlist_path(
+                base_path,
+                name,
+                playlist_id,
+                ascii_filenames=self._ascii_filenames,
+                playlists_dir=self._playlists_dir,
+            )
+            if partial and existing.is_file():
+                cover = existing.with_suffix(".jpg")
+                return ArtifactPaths(
+                    m3u=existing,
+                    cover=cover if not cover.is_symlink() and cover.is_file() else None,
+                    preserved=True,
+                    partial=True,
+                )
+        if not tracks:
+            return ArtifactPaths(partial=True)
+
+        changed: set[Path] = set()
+        cover = None
+        if save_cover and album:
+            cover = self._album_cover(base_path, playlist_info, tracks, changed)
+        elif save_cover and playlist_info.cover_url:
+            # The M3U records the checksum of the published artwork.
+            cover = write_playlist_cover(
+                base_path,
+                name,
+                playlist_id,
+                playlist_info.cover_url,
+                ascii_filenames=self._ascii_filenames,
+                playlists_dir=self._playlists_dir,
+                changed=changed,
+            )
+
+        m3u = None
+        if generate_m3u:
+            # A rename changes the header used to recognize generated rules.
+            previous = playlist_header(existing)
+            m3u = write_m3u(
+                base_path,
+                name,
+                playlist_id,
+                tracks,
+                ascii_filenames=self._ascii_filenames,
+                playlists_dir=self._playlists_dir,
+                changed=changed,
+            )
+            # Never publish rules referring to a missing source playlist.
+            changed.update(
+                write_smart_playlists(
+                    m3u,
+                    " ".join(name.splitlines()).strip(),
+                    playlist_id,
+                    self._smart_playlists,
+                    previous=previous if m3u == existing else PlaylistHeader(),
+                )
+            )
+        return ArtifactPaths(m3u, cover, frozenset(changed), partial=partial)
+
+    @staticmethod
+    def _album_cover(
+        base_path: Path,
+        info: PlaylistInfo,
+        tracks: list[tuple[TrackMetadata, Path]],
+        changed: set[Path],
+    ) -> Path | None:
+        folders = {path.parent for _, path in tracks}
+        if len(folders) != 1:
+            return None
+        folder = folders.pop()
+        if folder == base_path or not folder.resolve().is_relative_to(
+            base_path.resolve()
+        ):
+            return None
+        # Artist references normally have no portraits. Use an explicitly
+        # supplied one only for an unambiguous Artist/Album location.
+        track = tracks[0][0]
+        if (
+            track.artist_cover_url
+            and folder.parent.parent == base_path
+            and folder.parent.resolve().is_relative_to(base_path.resolve())
+        ):
+            PlaylistArtifactsService._local_art(
+                folder.parent, "artist", {"artist"}, track.artist_cover_url, changed
+            )
+        return PlaylistArtifactsService._local_art(
+            folder,
+            "cover",
+            {"cover", "folder", "front"},
+            info.cover_url or track.cover_url,
+            changed,
         )
-        logger.info(
-            "Generated M3U playlist: '%s'",
-            m3u_path,
-            extra={"file_type": "m3u", "file_path": str(m3u_path)},
-        )
-        return m3u_path
+
+    @staticmethod
+    def _local_art(
+        folder: Path,
+        stem: str,
+        alternatives: set[str],
+        url: str | None,
+        changed: set[Path],
+    ) -> Path | None:
+        cover = folder / f"{stem}.jpg"
+        if cover.is_symlink():
+            return None
+        if cover.is_file():
+            return cover
+        if not url:
+            return None
+        # Respect artwork managed by the user or another music application.
+        if any(
+            path.stem.casefold() in alternatives
+            and path.suffix.casefold() in {".jpg", ".jpeg", ".png", ".webp"}
+            for path in folder.iterdir()
+        ):
+            return None
+        data = fetch_cover(url)
+        if data and write_if_changed(cover, data, overwrite=False):
+            changed.add(cover)
+            return cover
+        return None
 
     def _collect_successful_tracks_for_playlist(
         self, results: list[DownloadResult]
     ) -> list[tuple[TrackMetadata, Path]]:
-        """Collect successful and skipped tracks for playlist inclusion.
-
-        Why include both SUCCESS and SKIPPED: Both represent tracks that exist
-        on disk and should appear in the final playlist. SUCCESS means we just
-        downloaded it, SKIPPED means it already existed. Either way, it's part
-        of the playlist.
-
-        Why exclude FAILED: Failed downloads don't have output files, so they
-        can't be included in the M3U playlist (no path to reference).
-
-        Args:
-            results: Download results to filter.
-
-        Returns:
-            List of (track_metadata, output_path) tuples for M3U generation.
-            Only includes tracks with SUCCESS or SKIPPED status.
-        """
+        """Only publish paths still present after the download phase."""
         return [
             (result.track, result.output_path)
             for result in results
             if result.status in (DownloadStatus.SUCCESS, DownloadStatus.SKIPPED)
             and result.output_path
+            and result.output_path.is_file()
         ]
-
-    # ============================================================================
-    # COVER GENERATION - Save playlist cover image
-    # ============================================================================
-
-    def _save_cover_if_available(
-        self,
-        base_path: Path,
-        playlist_name: str,
-        playlist_info: PlaylistInfo,
-    ) -> Path | None:
-        """Save playlist cover image as a sidecar JPEG file.
-
-        Why sidecar files: Storing the cover as a separate file (e.g.,
-        "playlist.jpg") allows music players and file browsers to display
-        playlist artwork without parsing audio files.
-
-        Args:
-            base_path: Base directory for output files.
-            playlist_name: Name to use for the cover file.
-            playlist_info: Playlist metadata (cover URL, etc.).
-
-        Returns:
-            Path to saved cover file, or None if no cover URL or save failed.
-        """
-        if not playlist_info.cover_url:
-            return None
-
-        # Skip single tracks (cover saved with the track file, not separately)
-        if playlist_info.kind == ContentKind.TRACK:
-            logger.debug(
-                "Skipping playlist cover for single track: %s",
-                playlist_info.playlist_id,
-            )
-            return None
-
-        cover_path = write_playlist_cover(
-            base_path,
-            playlist_name,
-            playlist_info.playlist_id,
-            playlist_info.cover_url,
-            ascii_filenames=self._ascii_filenames,
-        )
-        if cover_path:
-            logger.info(
-                "Saved cover: '%s'",
-                cover_path,
-                extra={"file_type": "cover", "file_path": str(cover_path)},
-            )
-        return cover_path

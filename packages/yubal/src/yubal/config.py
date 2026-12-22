@@ -49,6 +49,8 @@ class DownloadConfig:
     ytmusic_lyrics_fallback: bool = True
     ascii_filenames: bool = False
     download_ugc: bool = False
+    word_synced_lyrics: bool = False
+    index_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,9 @@ class PlaylistDownloadConfig:
         max_items: Maximum number of tracks to download.
         apply_replaygain: Whether to apply ReplayGain tags using rsgain.
         cache_path: Directory for extraction cache. None disables caching.
+        playlists_dir: Playlist output directory relative to the music library.
+        smart_playlists: Navidrome presets next to the M3U. None preserves the
+            current selection. An empty list turns off the generated presets.
     """
 
     download: DownloadConfig
@@ -74,3 +79,5 @@ class PlaylistDownloadConfig:
     max_items: int | None = None
     apply_replaygain: bool = True
     cache_path: Path | None = None
+    playlists_dir: str = "_Playlists"
+    smart_playlists: list[str] | None = None

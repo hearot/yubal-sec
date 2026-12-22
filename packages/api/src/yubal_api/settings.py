@@ -61,6 +61,7 @@ def _read_secret_file(path: Path, variable: str) -> str:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
+        hide_input_in_errors=True,
         env_prefix="YUBAL_",
         env_file=".env",
         env_file_encoding="utf-8",
@@ -92,6 +93,26 @@ class Settings(BaseSettings):
         default=AudioCodec.OPUS, description="Audio format"
     )
     audio_quality: str = Field(default="0", description="Audio quality (0 = best)")
+
+    library_import_enabled: bool = False
+    word_synced_lyrics: bool = False
+    playlists_dir: str = "_Playlists"
+    bot_key_file: Path | None = None
+    import_key_file: Path | None = None
+
+    @field_validator("playlists_dir")
+    @classmethod
+    def validate_playlists_dir(cls, v: str) -> str:
+        v = v.replace("\\", "/")
+        if ":" in v or any(s.strip() in {"", ".", ".."} for s in v.split("/")):
+            raise ValueError(
+                "Expected a relative playlist directory inside the music library"
+            )
+        return v
+
+    @property
+    def library_index_path(self) -> Path:
+        return self.config / "library-index.sqlite"
 
     # Lyrics settings
     fetch_lyrics: bool = Field(default=True, description="Fetch lyrics from lrclib.net")
@@ -220,8 +241,33 @@ class Settings(BaseSettings):
     def validate_secrets(self) -> "Settings":
         """Fail at startup, with a clear message, on unusable secrets."""
         self.load_auth_password()
-        self.load_api_keys()
+        if self.library_import_enabled and (
+            not self.auth or self.import_key_file is None
+        ):
+            raise ValueError(
+                "Library import requires authentication and YUBAL_IMPORT_KEY_FILE"
+            )
+        self.load_scoped_keys()
         return self
+
+    def load_scoped_keys(self) -> dict[str, str]:
+        unrestricted = self.load_api_keys()
+        scoped = {}
+        for role, path in (
+            ("bot", self.bot_key_file),
+            ("import", self.import_key_file),
+        ):
+            if path is None:
+                continue
+            key = _read_secret_file(path, f"YUBAL_{role.upper()}_KEY_FILE").strip()
+            if len(key) < MIN_API_KEY_LENGTH or any(c.isspace() for c in key):
+                raise ValueError(
+                    f"Expected {role} key of at least {MIN_API_KEY_LENGTH} characters"
+                )
+            if key in scoped or key in unrestricted:
+                raise ValueError("Each API role requires a distinct key")
+            scoped[key] = role
+        return scoped
 
     def load_auth_password(self) -> str | None:
         """The password of the web interface, or None if there is none."""

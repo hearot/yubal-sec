@@ -1,7 +1,9 @@
 """Tests for subscription repository."""
 
+from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from yubal_api.db.subscription import Subscription, SubscriptionType
 from yubal_api.db.subscription_repository import SubscriptionRepository
 
@@ -126,3 +128,57 @@ class TestSubscriptionRepository:
         assert repository.count() == 2
         assert repository.count(enabled=True) == 1
         assert repository.count(enabled=False) == 1
+
+
+def test_smart_presets_survive_updates(repository: SubscriptionRepository) -> None:
+    import pytest
+    from pydantic import ValidationError
+    from yubal_api.schemas.subscriptions import SubscriptionResponse, SubscriptionUpdate
+
+    sub = repository.create(
+        Subscription(
+            type=SubscriptionType.PLAYLIST,
+            url="https://music.youtube.com/playlist?list=PLabc",
+            name="A",
+        )
+    )
+    repository.update(sub.id, {"smart_playlists": ["favorites", "rediscover"]})
+    response = SubscriptionResponse.model_validate(repository.get(sub.id))
+    assert response.smart_playlists == ["favorites", "rediscover"]
+    with pytest.raises(ValidationError):
+        SubscriptionUpdate.model_validate({"smart_playlists": ["arbitrary"]})
+
+
+def test_upgrade_preserves_existing_subscriptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    from contextlib import closing
+    from importlib.resources import files
+
+    from alembic import command
+    from alembic.config import Config
+    from yubal_api.settings import get_settings
+
+    monkeypatch.setenv("YUBAL_ROOT", str(tmp_path))
+    monkeypatch.setenv("YUBAL_CONFIG", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        db = get_settings().db_path
+        assert db.is_relative_to(tmp_path)
+        config = Config(str(files("yubal_api").joinpath("alembic.ini")))
+        command.upgrade(config, "7c1e5a9d2f40")
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute(
+                "INSERT INTO subscriptions (id, type, url, name, enabled, created_at) "
+                "VALUES (?, 'PLAYLIST', ?, 'Mix', 1, CURRENT_TIMESTAMP)",
+                (uuid4().hex, "https://music.youtube.com/playlist?list=PLdemo"),
+            )
+            conn.commit()
+        command.upgrade(config, "head")
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute(
+                "SELECT name, enabled, smart_playlists FROM subscriptions"
+            ).fetchall() == [("Mix", 1, "[]")]
+    finally:
+        get_settings.cache_clear()

@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from yubal import AudioCodec, CancelToken, cleanup_part_files
+from yubal import AudioCodec, CancelToken
 
 from yubal_api.domain.enums import JobSource, JobStatus, ProgressStep
 from yubal_api.domain.job import ContentInfo, Job
+from yubal_api.services.library import LibraryJournal, ScanItem
 from yubal_api.services.protocols import JobExecutionStore
 from yubal_api.services.subscription_service import SubscriptionService
 from yubal_api.services.sync_service import SyncService
@@ -60,6 +61,10 @@ class JobExecutor:
         subscription_service: SubscriptionService | None = None,
         cache_path: Path | None = None,
         job_timeout: float = 1800,
+        library: LibraryJournal | None = None,
+        index_path: Path | None = None,
+        word_synced_lyrics: bool = False,
+        playlists_dir: str = "_Playlists",
     ) -> None:
         """Initialize the job executor.
 
@@ -92,6 +97,10 @@ class JobExecutor:
         self._subscription_service = subscription_service
         self._cache_path = cache_path
         self._job_timeout = job_timeout
+        self._library = library
+        self._index_path = index_path
+        self._word_synced_lyrics = word_synced_lyrics
+        self._playlists_dir = playlists_dir
 
         # Track background tasks to prevent GC during execution
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -104,6 +113,9 @@ class JobExecutor:
         max_items: int | None = None,
         source: JobSource = JobSource.MANUAL,
         subscription_id: UUID | None = None,
+        *,
+        retry_ids: list[str] | None = None,
+        smart_playlists: list[str] | None = None,
     ) -> Job | None:
         """Create a new job and start it if ready.
 
@@ -127,6 +139,8 @@ class JobExecutor:
             return None
 
         job, should_start = result
+        job.retry_ids = retry_ids
+        job.smart_playlists = smart_playlists
         if should_start:
             self.start_job(job)
 
@@ -145,7 +159,14 @@ class JobExecutor:
         # request that arrives before the task's first step must still stop it.
         self._cancel_tokens[job.id] = CancelToken()
         task = asyncio.create_task(
-            self._run_job(job.id, job.url, job.max_items, job.subscription_id),
+            self._run_job(
+                job.id,
+                job.url,
+                job.max_items,
+                job.subscription_id,
+                job.retry_ids,
+                job.smart_playlists,
+            ),
             name=f"job-{job.id[:8]}",  # Helpful for debugging
         )
         self._background_tasks.add(task)
@@ -189,10 +210,13 @@ class JobExecutor:
         url: str,
         max_items: int | None = None,
         subscription_id: UUID | None = None,
+        retry_ids: list[str] | None = None,
+        smart_playlists: list[str] | None = None,
     ) -> None:
         """Background task that runs the sync operation."""
         cancel_token = self._cancel_tokens.setdefault(job_id, CancelToken())
         worker: asyncio.Future[Any] | None = None
+        recording = False
 
         try:
             # Check cancellation before starting (CancelToken is single source of truth)
@@ -237,6 +261,14 @@ class JobExecutor:
                         )
                     )
 
+                def before_library_write() -> None:
+                    # Download progress arrives after publication. Persist the
+                    # recovery marker synchronously before the first attempt.
+                    nonlocal recording
+                    if self._library:
+                        self._library.begin(job_id)
+                        recording = True
+
                 # Run sync in thread pool
                 sync_service = SyncService(
                     self._base_path,
@@ -249,6 +281,12 @@ class JobExecutor:
                     self._download_ugc,
                     self._cache_path,
                     self._audio_quality,
+                    playlists_dir=self._playlists_dir,
+                    word_synced_lyrics=self._word_synced_lyrics,
+                    index_path=self._index_path,
+                    smart_playlists=smart_playlists,
+                    retry_ids=retry_ids,
+                    before_library_write=before_library_write,
                 )
                 worker = asyncio.ensure_future(
                     asyncio.to_thread(
@@ -263,6 +301,28 @@ class JobExecutor:
                 # which keeps running until it observes the cancel token.
                 result = await asyncio.shield(worker)
 
+                files = result.files
+                changed = files is not None and any(
+                    files.library_changes.model_dump().values()
+                )
+                if self._library and result.success:
+                    item = None
+                    if files and changed:
+                        path = files.m3u_path
+                        item = ScanItem(
+                            id=job_id,
+                            directories=files.changed_directories,
+                            playlist_path=path.relative_to(self._base_path).as_posix()
+                            if path
+                            and path.is_relative_to(self._base_path)
+                            and not files.playlist_preserved
+                            else None,
+                            playlist_name=files.playlist_name,
+                            paths=files.playlist_tracks,
+                        )
+                    self._library.finish(job_id, item)
+                    recording = False
+
                 # Handle result (cancelled status already set by cancel_job API)
                 if cancel_token.is_cancelled:
                     pass  # Status already set, cleanup happens in finally block
@@ -273,6 +333,8 @@ class JobExecutor:
                         progress=PROGRESS_COMPLETE,
                         content_info=result.content_info,
                         download_stats=result.download_stats,
+                        files=files,
+                        import_pending=changed and self._library is not None,
                     )
                     # Update subscription metadata with latest info from YouTube Music
                     if (
@@ -311,12 +373,12 @@ class JobExecutor:
             self._job_store.transition(job_id, JobStatus.FAILED)
 
         finally:
-            # Clean up .part files if job was cancelled
-            if cancel_token.is_cancelled:
-                cleaned = cleanup_part_files(self._base_path)
-                if cleaned:
-                    logger.info("Cleaned up %d partial download(s)", cleaned)
-
+            if self._library and recording:
+                # A failed or interrupted job may have already published audio.
+                try:
+                    self._library.enqueue(ScanItem(id=job_id))
+                except Exception:
+                    logger.exception("Could not record interrupted library write")
             self._cancel_tokens.pop(job_id, None)
 
             # Release active job slot AFTER cleanup, then start next

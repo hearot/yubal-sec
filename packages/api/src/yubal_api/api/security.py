@@ -18,7 +18,7 @@ import time
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -84,6 +84,43 @@ def identify(request: Request, auth: AuthService) -> Principal | None:
     return None
 
 
+_SHARED_ROUTES = {
+    ("GET", "jobs"),
+    ("GET", "jobs/sse"),
+    ("GET", "library/status"),
+    ("POST", "library/rescan"),
+}
+_SCOPED_ROUTES = {
+    "import": _SHARED_ROUTES
+    | {
+        ("GET", "library/pending"),
+        ("POST", "library/report"),
+    },
+    "bot": _SHARED_ROUTES
+    | {
+        ("GET", "info"),
+        ("GET", "library/stats"),
+        ("POST", "jobs"),
+        ("DELETE", "jobs"),
+        ("POST", "jobs/{job_id}/cancel"),
+        ("POST", "jobs/{job_id}/retry"),
+        ("GET", "subscriptions"),
+        ("POST", "subscriptions"),
+        ("POST", "subscriptions/sync"),
+        ("POST", "subscriptions/{subscription_id}/sync"),
+        ("PATCH", "subscriptions/{subscription_id}"),
+        ("DELETE", "subscriptions/{subscription_id}"),
+    },
+}
+
+
+def _permits(role: str, request: Request) -> bool:
+    # Use the matched route template so identifiers never affect authorization.
+    # Unknown routes, including new operations on existing resources, fail closed.
+    template = request.scope["route"].path.rsplit("/api/", 1)[-1].lstrip("/")
+    return (request.method, template) in _SCOPED_ROUTES.get(role, set())
+
+
 def require_auth(request: Request, auth: AuthServiceDep) -> Principal:
     """Let in only logged-in browsers and programs with an API key.
 
@@ -95,6 +132,8 @@ def require_auth(request: Request, auth: AuthServiceDep) -> Principal:
     principal = identify(request, auth)
     if principal is None:
         raise LoginRequiredError
+    if principal.role and not _permits(principal.role, request):
+        raise HTTPException(403, "This key does not grant access to this endpoint")
     return principal
 
 

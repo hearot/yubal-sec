@@ -1,9 +1,12 @@
 """Tests for audio file tagging."""
 
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from mediafile import MediaFile
 from yubal.models.enums import VideoType
 from yubal.models.track import TrackMetadata
 from yubal.services.tagging_service import tag_track
@@ -42,6 +45,62 @@ def sample_track_minimal() -> TrackMetadata:
 
 class TestTagTrack:
     """Tests for tag_track function."""
+
+    @pytest.mark.parametrize("extension", ["mp3", "m4a", "opus"])
+    def test_roundtrip_youtube_ids_credits_and_advisory_without_replacing_mbids(
+        self,
+        tmp_path: Path,
+        sample_track: TrackMetadata,
+        extension: str,
+    ) -> None:
+        path = tmp_path / f"song.{extension}"
+        if extension == "mp3":
+            path.write_bytes((b"\xff\xfb\x90\x64" + bytes(413)) * 8)
+        else:
+            if not shutil.which("ffmpeg"):
+                pytest.skip("Synthetic M4A and Opus fixtures need ffmpeg")
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc",
+                    "-t",
+                    "0.1",
+                    str(path),
+                ],
+                check=True,
+            )
+        original = MediaFile(path)
+        original.mb_trackid = "existing-recording-id"
+        original.save()
+        rich = sample_track.model_copy(
+            update={
+                "youtube_album_id": "MPRE123",
+                "album_type": "EP",
+                "is_explicit": True,
+                "disc_number": 2,
+                "composers": ["Writer A", "Writer B"],
+                "producers": ["Producer A", "Producer B"],
+            }
+        )
+        tag_track(path, rich)
+        # A later partial response must not erase the richer credits.
+        tag_track(path, sample_track)
+        audio = MediaFile(path)
+        tags = audio.as_dict()
+        assert tags["youtube_video_id"] == "atv456"
+        assert tags["youtube_album_id"] == "MPRE123"
+        assert audio.disc == 2
+        assert audio.albumtype == "EP"
+        assert tags["itunesadvisory"] == 1
+        assert audio.composers == ["Writer A", "Writer B"]
+        assert tags["producers"] == ["Producer A", "Producer B"]
+        assert audio.mb_trackid == "existing-recording-id"
+        assert not audio.mb_albumid
 
     def test_sets_basic_metadata(self, sample_track: TrackMetadata) -> None:
         """Should set all basic metadata fields."""

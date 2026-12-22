@@ -93,6 +93,7 @@ let
       python3Packages.numpy
       python3Packages.pathvalidate
       python3Packages.pydantic
+      python3Packages.pyyaml
       python3Packages.rapidfuzz
       python3Packages.unidecode
       python3Packages.ytmusicapi
@@ -122,6 +123,8 @@ let
     ];
 
     nativeCheckInputs = [
+      # Exercise the Opus and M4A tag round trips with real media.
+      ffmpeg-headless
       python3Packages.pytest-asyncio
       python3Packages.pytest-socket
       python3Packages.pytestCheckHook
@@ -252,6 +255,7 @@ python3Packages.buildPythonApplication {
     python3Packages.alembic
     python3Packages.croniter
     python3Packages.fastapi
+    python3Packages.httpx
     python3Packages.pydantic-settings
     python3Packages.rich
     python3Packages.sqlmodel

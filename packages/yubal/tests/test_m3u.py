@@ -1,6 +1,7 @@
 """Tests for M3U playlist generation utilities."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from yubal.lib.m3u import (
@@ -174,6 +175,116 @@ class TestGenerateM3U:
 
 class TestWriteM3U:
     """Tests for write_m3u function."""
+
+    def test_interrupted_publication_keeps_last_file_and_cleans_stage(
+        self,
+        tmp_path: Path,
+        sample_track: TrackMetadata,
+    ) -> None:
+        tracks = [(sample_track, tmp_path / "Song.opus")]
+        target = write_m3u(tmp_path, "Name", "PLx", tracks)
+        before = target.read_bytes()
+        with patch("os.replace", side_effect=OSError("disk full")) as replace:
+            with pytest.raises(OSError, match="disk full"):
+                write_m3u(tmp_path, "Updated", "PLx", tracks)
+        staged = Path(replace.call_args.args[0])
+        assert staged.parent == target.parent and staged.match(".yubal-*.tmp")
+        assert target.read_bytes() == before
+        assert list(target.parent.iterdir()) == [target]
+
+    def test_cannot_publish_through_a_link_to_an_outside_directory(
+        self, tmp_path: Path
+    ) -> None:
+        library = tmp_path / "music"
+        library.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        try:
+            (library / "_Playlists").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("Cannot create symlinks on this host")
+        with pytest.raises(ValueError):
+            write_m3u(library, "Mix", "PLx", [])
+        assert not list(outside.iterdir())
+
+    @pytest.mark.parametrize(
+        "folder", ["../elsewhere", r"..\elsewhere", "/music", "D:/music"]
+    )
+    def test_rejects_non_library_playlist_directory(
+        self,
+        tmp_path: Path,
+        folder: str,
+    ) -> None:
+        with pytest.raises(ValueError):
+            write_m3u(tmp_path, "Name", "PLx", [], playlists_dir=folder)
+
+    def test_rejects_outside_and_multiline_paths_before_publication(
+        self,
+        tmp_path: Path,
+        sample_track: TrackMetadata,
+    ) -> None:
+        library = tmp_path / "music"
+        target = write_m3u(
+            library, "Mix", "PLx", [(sample_track, library / "Song.mp3")]
+        )
+        before = target.read_bytes()
+        for unsafe in (tmp_path / "Outside.mp3", library / "Song\nline.mp3"):
+            with pytest.raises(ValueError):
+                write_m3u(library, "Mix", "PLx", [(sample_track, unsafe)])
+            assert target.read_bytes() == before
+
+    def test_unmarked_user_playlist_and_unrelated_renames_are_not_claimed(
+        self,
+        tmp_path: Path,
+        sample_track: TrackMetadata,
+    ) -> None:
+        folder = tmp_path / "_Playlists"
+        folder.mkdir()
+        local = folder / "Mix [12345678].m3u"
+        local.write_bytes(b"#EXTM3U\n#PLAYLIST:Personal\n../Mine.mp3\n")
+        renamed = folder / "Other [12345678].m3u"
+        renamed.write_bytes(b"#EXTM3U\n#PLAYLIST:Mix\n../Other.mp3\n")
+        target = write_m3u(
+            tmp_path,
+            "Mix",
+            "PL-A-12345678",
+            [
+                (sample_track, tmp_path / "Song.opus"),
+            ],
+        )
+        assert target not in {local, renamed}
+        assert local.read_bytes().endswith(b"../Mine.mp3\n")
+        assert renamed.read_bytes().endswith(b"../Other.mp3\n")
+
+    def test_legacy_generated_playlist_upgrades_in_place(
+        self, tmp_path: Path, sample_track: TrackMetadata
+    ) -> None:
+        folder = tmp_path / "_Playlists"
+        folder.mkdir()
+        legacy = folder / "Mix [12345678].m3u"
+        legacy.write_bytes(b"#EXTM3U\n#PLAYLIST:Mix\n#EXTINF:1,Song\n../Song.opus\n")
+        target = write_m3u(
+            tmp_path,
+            "Mix",
+            "PL-A-12345678",
+            [
+                (sample_track, tmp_path / "Song.opus"),
+            ],
+        )
+        assert target == legacy
+        assert b"#YUBAL-ID:PL-A-12345678\n" in target.read_bytes()
+
+    def test_rename_keeps_path_without_stealing_colliding_suffix(
+        self, tmp_path: Path, sample_track: TrackMetadata
+    ) -> None:
+        tracks = [(sample_track, tmp_path / "Song.opus")]
+        first = write_m3u(tmp_path, "Mix", "PL-A-12345678", tracks)
+        second = write_m3u(tmp_path, "Mix", "PL-B-12345678", tracks)
+        assert first != second
+        assert write_m3u(tmp_path, "Renamed", "PL-B-12345678", tracks) == second
+        assert "#PLAYLIST:Mix\n" in first.read_text(encoding="utf-8")
+        assert "#PLAYLIST:Renamed\n" in second.read_text(encoding="utf-8")
+        assert len(list(first.parent.glob("*.m3u"))) == 2
 
     def test_creates_playlists_directory(
         self, sample_track: TrackMetadata, tmp_path: Path

@@ -64,6 +64,24 @@ async def create_job(
     return JobCreatedResponse(id=job.id)
 
 
+@router.post("/{job_id}/retry", status_code=201)
+async def retry_job(
+    job_id: str, job_store: JobStoreDep, job_executor: JobExecutorDep
+) -> JobCreatedResponse:
+    previous = _get_job_or_raise(job_store, job_id)
+    if not previous.status.is_finished or not previous.retryable_ids:
+        raise JobConflictError("No recoverable failed tracks", job_id=job_id)
+    job = job_executor.create_and_start_job(
+        previous.url,
+        previous.max_items,
+        retry_ids=previous.retryable_ids,
+        smart_playlists=previous.smart_playlists,
+    )
+    if job is None:
+        raise QueueFullError()
+    return JobCreatedResponse(id=job.id)
+
+
 @router.get("")
 async def list_jobs(job_store: JobStoreDep) -> JobsResponse:
     """List all jobs (oldest first, FIFO order)."""

@@ -134,6 +134,7 @@ class Scheduler:
                     subscription.max_items,
                     JobSource.SCHEDULER,
                     subscription.id,
+                    smart_playlists=subscription.smart_playlists,
                 )
                 if job is None:
                     logger.warning(

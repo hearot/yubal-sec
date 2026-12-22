@@ -1,4 +1,6 @@
 import { UrlInput } from "@/components/common/url-input";
+import type { SmartPlaylists as Presets } from "@/api/subscriptions";
+import { SmartPlaylists } from "@/features/subscriptions/smart-playlists";
 import { SubscriptionCard } from "@/features/subscriptions/subscription-card";
 import { SubscriptionsTable } from "@/features/subscriptions/subscriptions-table";
 import { useSubscriptions } from "@/features/subscriptions/use-subscriptions";
@@ -30,6 +32,7 @@ export function SubscriptionsPage() {
   const [url, setUrl] = useState("");
   const [maxItems, setMaxItems] = useState(DEFAULT_MAX_ITEMS);
   const [isAdding, setIsAdding] = useState(false);
+  const [presets, setPresets] = useState<Presets>([]);
   const {
     subscriptions,
     schedulerStatus,
@@ -50,9 +53,10 @@ export function SubscriptionsPage() {
     if (!canAdd) return;
     setIsAdding(true);
     try {
-      const success = await addSubscription(url.trim(), maxItems);
+      const success = await addSubscription(url.trim(), maxItems, presets);
       if (success) {
         setUrl("");
+        setPresets([]);
       }
     } catch {
       showErrorToast("Subscription failed", "Could not reach the server");
@@ -90,8 +94,8 @@ export function SubscriptionsPage() {
       <h1 className="text-foreground mb-6 text-2xl font-bold">My playlists</h1>
 
       {/* URL Input Section */}
-      <section className="mb-8 flex gap-2">
-        <div className="min-w-0 flex-1">
+      <section className="mb-2 grid grid-cols-[6rem_minmax(0,1fr)] gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
+        <div className="col-span-full min-w-0 sm:col-span-1">
           <UrlInput
             value={url}
             onChange={setUrl}
@@ -138,6 +142,15 @@ export function SubscriptionsPage() {
           )}
         </Button>
       </section>
+
+      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-muted text-sm">Smart playlists</span>
+        <SmartPlaylists
+          selected={presets}
+          onChange={setPresets}
+          disabled={isAdding}
+        />
+      </div>
 
       {/* Stats Cards */}
       <div className="mb-6 grid w-full grid-cols-1 gap-4 md:grid-cols-3">
@@ -213,6 +226,9 @@ export function SubscriptionsPage() {
         isLoading={isLoading}
         isSchedulerEnabled={schedulerStatus?.enabled}
         onToggleEnabled={handleToggleEnabled}
+        onSetPresets={(id, selected) =>
+          updateSubscription(id, { smart_playlists: selected })
+        }
         onSync={syncSubscription}
         onDelete={deleteSubscription}
       />

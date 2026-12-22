@@ -5,6 +5,7 @@ dependencies = [
   "alembic>=1.18.3",
   "croniter>=6.0.0",
   "fastapi>=0.127.1",
+  "httpx>=0.27.0",
   "pydantic-settings>=2.12.0",
   "rich>=14.2.0",
   "sqlmodel>=0.0.24",
@@ -15,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 yubal-api = "yubal_api.__main__:main"
+yubal-navidrome = "yubal_api.navidrome.__main__:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14"]

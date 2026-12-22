@@ -222,6 +222,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Job */
+        post: operations["retry_job_api_jobs__job_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}/cancel": {
         parameters: {
             query?: never;
@@ -278,6 +295,108 @@ export interface paths {
         get: operations["stream_jobs_api_jobs_sse_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_library_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stats */
+        get: operations["stats_api_library_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Suggestions */
+        get: operations["suggestions_api_library_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/rescan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rescan */
+        post: operations["rescan_api_library_rescan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending */
+        get: operations["pending_api_library_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report */
+        post: operations["report_api_library_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -767,6 +886,24 @@ export interface components {
             /** @default null */
             download_stats: components["schemas"]["PhaseStats"] | null;
             /**
+             * Outcome
+             * @default null
+             */
+            outcome: ("complete" | "partial") | null;
+            library_changes?: components["schemas"]["LibraryChanges"];
+            /** @default null */
+            library_import: components["schemas"]["LibraryImport"] | null;
+            /**
+             * Playlist Preserved
+             * @default false
+             */
+            playlist_preserved: boolean;
+            /**
+             * Retryable Tracks
+             * @default 0
+             */
+            retryable_tracks: number;
+            /**
              * Created At
              * Format: date-time
              */
@@ -796,6 +933,20 @@ export interface components {
              */
             message: "Job created";
         };
+        /** JobReport */
+        JobReport: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scanned" | "verified";
+            /** Verified Tracks */
+            verified_tracks?: number | null;
+            /** Url */
+            url?: string | null;
+            /** Id */
+            id: string;
+        };
         /**
          * JobSource
          * @description Source of a background job.
@@ -815,6 +966,77 @@ export interface components {
         JobsResponse: {
             /** Jobs */
             jobs: components["schemas"]["Job"][];
+        };
+        /**
+         * LibraryChanges
+         * @description Files created or updated during this run, grouped by change type.
+         */
+        LibraryChanges: {
+            /**
+             * Audio
+             * @default 0
+             */
+            audio: number;
+            /**
+             * Playlists
+             * @default 0
+             */
+            playlists: number;
+            /**
+             * Covers
+             * @default 0
+             */
+            covers: number;
+            /**
+             * Lyrics
+             * @default 0
+             */
+            lyrics: number;
+            /**
+             * Metadata
+             * @default 0
+             */
+            metadata: number;
+        };
+        /** LibraryImport */
+        LibraryImport: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "scanning" | "failed" | "scanned" | "verified";
+            /**
+             * Verified Tracks
+             * @default null
+             */
+            verified_tracks: number | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+        };
+        /** LibraryStatus */
+        LibraryStatus: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Pending
+             * @default false
+             */
+            pending: boolean;
+            /**
+             * Status
+             * @default disabled
+             */
+            status: string;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /** Last Scan */
+            last_scan?: number | null;
         };
         /**
          * LogEntry
@@ -1048,6 +1270,51 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** ScanBatch */
+        ScanBatch: {
+            /** Revision */
+            revision: number;
+            /** Pending */
+            pending: boolean;
+            /**
+             * Idle
+             * @default true
+             */
+            idle: boolean;
+            /** Directories */
+            directories: string[];
+            /** Incremental */
+            incremental: boolean;
+            /** Jobs */
+            jobs: components["schemas"]["ScanItem"][];
+            /** Status */
+            status: string;
+        };
+        /** ScanItem */
+        ScanItem: {
+            /** Id */
+            id: string;
+            /** Directories */
+            directories?: string[];
+            /** Playlist Name */
+            playlist_name?: string | null;
+            /** Playlist Path */
+            playlist_path?: string | null;
+            /** Paths */
+            paths?: string[];
+        };
+        /** ScanReport */
+        ScanReport: {
+            /** Revision */
+            revision: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scanning" | "scanned" | "failed";
+            /** Jobs */
+            jobs?: components["schemas"]["JobReport"][];
+        };
         /**
          * SchedulerStatus
          * @description Scheduler status response.
@@ -1084,6 +1351,19 @@ export interface components {
             name: "yubal-sec";
             /** Version */
             version: string;
+            /**
+             * Features
+             * @default [
+             *       "library_changes",
+             *       "job_retry",
+             *       "smart_playlists",
+             *       "library_stats",
+             *       "library_import_status",
+             *       "library_rescan",
+             *       "scoped_keys"
+             *     ]
+             */
+            features: string[];
         };
         /**
          * SkipReason
@@ -1094,7 +1374,7 @@ export interface components {
          *     - Download: FILE_EXISTS
          * @enum {string}
          */
-        SkipReason: "file_exists" | "unsupported_video_type" | "ugc" | "no_video_id" | "region_unavailable";
+        SkipReason: "not_requested" | "file_exists" | "unsupported_video_type" | "ugc" | "no_video_id" | "region_unavailable";
         /**
          * SubscriptionCounts
          * @description Subscription count statistics.
@@ -1110,6 +1390,8 @@ export interface components {
          * @description Request to create a subscription.
          */
         SubscriptionCreate: {
+            /** Smart Playlists */
+            smart_playlists?: ("never_played" | "favorites" | "rediscover")[];
             /**
              * Url
              * Format: uri
@@ -1131,6 +1413,8 @@ export interface components {
          * @description Subscription response.
          */
         SubscriptionResponse: {
+            /** Smart Playlists */
+            smart_playlists?: ("never_played" | "favorites" | "rediscover")[];
             /**
              * Id
              * Format: uuid
@@ -1172,6 +1456,8 @@ export interface components {
          * @description Request to update a subscription.
          */
         SubscriptionUpdate: {
+            /** Smart Playlists */
+            smart_playlists?: ("never_played" | "favorites" | "rediscover")[];
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -1596,6 +1882,37 @@ export interface operations {
             };
         };
     };
+    retry_job_api_jobs__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_job_api_jobs__job_id__cancel_post: {
         parameters: {
             query?: never;
@@ -1708,6 +2025,155 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["SnapshotEvent"] | components["schemas"]["CreatedEvent"] | components["schemas"]["UpdatedEvent"] | components["schemas"]["DeletedEvent"] | components["schemas"]["ClearedEvent"];
+                };
+            };
+        };
+    };
+    status_api_library_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryStatus"];
+                };
+            };
+        };
+    };
+    stats_api_library_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+        };
+    };
+    suggestions_api_library_suggestions_get: {
+        parameters: {
+            query: {
+                artist: string;
+                title: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rescan_api_library_rescan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryStatus"];
+                };
+            };
+        };
+    };
+    pending_api_library_pending_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanBatch"];
+                };
+            };
+        };
+    };
+    report_api_library_report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

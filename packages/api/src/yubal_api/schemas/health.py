@@ -17,3 +17,12 @@ class SecResponse(BaseModel):
     ok: Literal[True] = True
     name: Literal["yubal-sec"] = "yubal-sec"
     version: str
+    features: list[str] = [
+        "library_changes",
+        "job_retry",
+        "smart_playlists",
+        "library_stats",
+        "library_import_status",
+        "library_rescan",
+        "scoped_keys",
+    ]

@@ -49,6 +49,7 @@ class Principal:
 
     kind: Literal["anonymous", "session", "api_key"]
     name: str = ""
+    role: str | None = None
 
 
 ANONYMOUS = Principal(kind="anonymous")
@@ -150,6 +151,7 @@ class AuthService:
         enabled: bool = True,
         password: str | None = None,
         static_keys: list[str] | None = None,
+        scoped_keys: dict[str, str] | None = None,
         throttle: LoginThrottle | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -165,7 +167,12 @@ class AuthService:
         # answer takes the same time
         self._dummy_hash = self._hash_password(secrets.token_urlsafe(16))
 
-        self._static_key_hashes = [_sha256(key) for key in static_keys or []]
+        self._static_key_hashes: dict[str, str | None] = {
+            _sha256(key): None for key in static_keys or []
+        }
+        self._static_key_hashes.update(
+            {_sha256(key): role for key, role in (scoped_keys or {}).items()}
+        )
 
     # -- State ----------------------------------------------------------------
 
@@ -289,7 +296,11 @@ class AuthService:
         # Not a secret-dependent early exit: what is compared are hashes
         for static_hash in self._static_key_hashes:
             if hmac.compare_digest(key_hash, static_hash):
-                return Principal(kind="api_key", name="configuration")
+                return Principal(
+                    kind="api_key",
+                    name="configuration",
+                    role=self._static_key_hashes[static_hash],
+                )
 
         now = self._clock()
         with Session(self._engine) as session:

@@ -569,7 +569,7 @@ class TestBuildTrackPath:
             title="Song",
         )
         # Check that invalid chars don't appear in non-base parts
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         # Count slashes - should only be 2 (for directory separators)
         if invalid_char == "/":
             assert path_after_base.count("/") == 2
@@ -595,7 +595,7 @@ class TestBuildTrackPath:
             track_number=1,
             title="Song",
         )
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         if invalid_char == "/":
             assert path_after_base.count("/") == 2
         else:
@@ -620,7 +620,7 @@ class TestBuildTrackPath:
             track_number=1,
             title=title,
         )
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         assert invalid_char not in path_after_base
 
     def test_sanitizes_all_components_together(self) -> None:
@@ -633,7 +633,7 @@ class TestBuildTrackPath:
             track_number=1,
             title="Song <Remix>",
         )
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         # Only directory separators, no other invalid chars
         for char in ':*?"<>|':
             assert char not in path_after_base
@@ -802,7 +802,7 @@ class TestBuildUnmatchedTrackPath:
             video_id="abc123",
         )
         # Check that invalid chars don't appear in non-base parts
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         if invalid_char == "/":
             # Only the directory separator between _Unmatched and filename
             assert path_after_base.count("/") == 1
@@ -826,7 +826,7 @@ class TestBuildUnmatchedTrackPath:
             title=title,
             video_id="abc123",
         )
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         assert invalid_char not in path_after_base
 
     def test_sanitizes_all_components_together(self) -> None:
@@ -837,7 +837,7 @@ class TestBuildUnmatchedTrackPath:
             title="Song <Remix>",
             video_id="abc123",
         )
-        path_after_base = str(result).replace("/music/", "")
+        path_after_base = result.relative_to("/music").as_posix()
         # No invalid filesystem chars in the result
         for char in ':*?"<>|':
             assert char not in path_after_base

@@ -12,6 +12,7 @@ from fastapi import Request
 from yubal_api.services.job_event_bus import JobEventBus
 from yubal_api.services.job_executor import JobExecutor
 from yubal_api.services.job_store import JobStore
+from yubal_api.services.library import LibraryJournal
 from yubal_api.services.log_buffer import LogBuffer
 from yubal_api.services.scheduler import Scheduler
 from yubal_api.services.shutdown_coordinator import ShutdownCoordinator
@@ -35,6 +36,7 @@ class Services:
     scheduler: Scheduler
     job_event_bus: JobEventBus
     log_buffer: LogBuffer
+    library: LibraryJournal | None = None
 
     def close(self) -> None:
         """Clean up resources. Called at application shutdown."""

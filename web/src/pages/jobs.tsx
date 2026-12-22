@@ -2,6 +2,7 @@ import { UrlInput } from "@/components/common/url-input";
 import { LogsPanel } from "@/features/logs/logs-panel";
 import { JobsPanel } from "@/features/jobs/jobs-panel";
 import { useJobs } from "@/features/jobs/jobs-context";
+import { LibraryPanel } from "@/features/library/library-panel";
 import { isValidUrl } from "@/lib/url";
 import { Button, InputGroup, NumberField } from "@heroui/react";
 import { DownloadIcon, HashIcon } from "lucide-react";
@@ -29,8 +30,8 @@ const DownloadForm = memo(function DownloadForm({
   };
 
   return (
-    <section className="mb-8 flex gap-2">
-      <div className="min-w-0 flex-1">
+    <section className="mb-6 grid grid-cols-[6rem_minmax(0,1fr)] gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
+      <div className="col-span-full min-w-0 sm:col-span-1">
         <UrlInput value={url} onChange={setUrl} />
       </div>
       <NumberField
@@ -67,7 +68,8 @@ const DownloadForm = memo(function DownloadForm({
 });
 
 export function JobsPage() {
-  const { jobs, isLoading, startJob, cancelJob, deleteJob } = useJobs();
+  const { jobs, isLoading, startJob, retryJob, cancelJob, deleteJob } =
+    useJobs();
 
   const handleDeleteJob = async (jobId: string) => {
     await deleteJob(jobId);
@@ -83,10 +85,14 @@ export function JobsPage() {
 
       {/* Downloads Panels */}
       <section className="flex flex-col gap-6">
+        <LibraryPanel
+          lastFinished={jobs.find((job) => job.status === "completed")?.id}
+        />
         <JobsPanel
           jobs={jobs}
           isLoading={isLoading}
           onCancel={cancelJob}
+          onRetry={retryJob}
           onDelete={handleDeleteJob}
         />
         <LogsPanel jobs={jobs} />

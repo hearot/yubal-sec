@@ -3,11 +3,58 @@
 import logging
 from pathlib import Path
 
-from mediafile import Image, MediaFile
+from mediafile import (
+    Image,
+    ListMediaField,
+    ListStorageStyle,
+    MediaField,
+    MediaFile,
+    MP3DescStorageStyle,
+    MP3ListPeopleStorageStyle,
+    MP4ListStorageStyle,
+    MP4StorageStyle,
+    StorageStyle,
+)
 
 from yubal.models.track import TrackMetadata
 
 logger = logging.getLogger(__name__)
+
+
+def _register_fields() -> None:
+    """Make source IDs available to both the tagger and library verifier."""
+    for key in ("YOUTUBE_VIDEO_ID", "YOUTUBE_ALBUM_ID"):
+        if not hasattr(MediaFile, key.lower()):
+            MediaFile.add_field(
+                key.lower(),
+                MediaField(
+                    MP3DescStorageStyle(desc=key),
+                    MP4StorageStyle(f"----:com.apple.iTunes:{key}"),
+                    StorageStyle(key),
+                ),
+            )
+    if not hasattr(MediaFile, "itunesadvisory"):
+        MediaFile.add_field(
+            "itunesadvisory",
+            MediaField(
+                MP3DescStorageStyle(desc="ITUNESADVISORY"),
+                MP4StorageStyle("rtng", as_type=int),
+                StorageStyle("ITUNESADVISORY"),
+                out_type=int,
+            ),
+        )
+    if not hasattr(MediaFile, "producers"):
+        MediaFile.add_field(
+            "producers",
+            ListMediaField(
+                MP3ListPeopleStorageStyle("TIPL", involvement="producer"),
+                MP4ListStorageStyle("----:com.apple.iTunes:PRODUCER"),
+                ListStorageStyle("PRODUCER"),
+            ),
+        )
+
+
+_register_fields()
 
 
 class AudioFileTaggingService:
@@ -70,6 +117,7 @@ class AudioFileTaggingService:
         audio = MediaFile(path)
 
         self._write_basic_metadata(audio, track)
+        self._write_source_metadata(audio, track)
         self._write_track_numbering(audio, track)
         self._write_year_metadata(audio, track)
         self._write_cover_art(audio, cover)
@@ -106,6 +154,20 @@ class AudioFileTaggingService:
         # Multi-value for Navidrome (and Jellyfin with PreferNonstandardArtistsTag)
         audio.artists = track.artists
         audio.albumartists = track.album_artists
+
+    @staticmethod
+    def _write_source_metadata(audio: MediaFile, track: TrackMetadata) -> None:
+        """Only write supplied fields. No explicit badge does not mean clean."""
+        fields = {
+            "youtube_video_id": track.video_id,
+            "youtube_album_id": track.youtube_album_id,
+            "albumtype": track.album_type,
+            "disc": track.disc_number,
+            "itunesadvisory": 1 if track.is_explicit is True else None,
+            "composers": track.composers,
+            "producers": track.producers,
+        }
+        audio.update({name: value for name, value in fields.items() if value})
 
     def _write_track_numbering(self, audio: MediaFile, track: TrackMetadata) -> None:
         """Write track position metadata to audio file.

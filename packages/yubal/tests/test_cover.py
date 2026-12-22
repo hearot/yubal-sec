@@ -286,3 +286,25 @@ class TestWritePlaylistCover:
         assert cover_path2.exists()
         assert "abc123" in cover_path1.name
         assert "xyz789" in cover_path2.name
+
+
+def test_playlist_sidecars_preserve_mtime_and_stay_paired_across_rename(
+    tmp_path: Path, mock_urlopen_response: Callable[..., MagicMock]
+) -> None:
+    import os
+
+    url = "https://example.com/rename.jpg"
+    playlist_id = "PL-stable"
+    with patch("urllib.request.urlopen", return_value=mock_urlopen_response(b"art")):
+        playlist = write_m3u(tmp_path, "Name", playlist_id, [])
+        cover = write_playlist_cover(tmp_path, "Name", playlist_id, url)
+        assert cover == playlist.with_suffix(".jpg")
+        for path in (playlist, cover):
+            assert path.stat().st_mode & 0o044 == 0o044
+            os.utime(path, (1_500_000_000, 1_500_000_000))
+        write_m3u(tmp_path, "Name", playlist_id, [])
+        assert playlist.stat().st_mtime == 1_500_000_000
+        write_m3u(tmp_path, "New title", playlist_id, [])
+        assert write_playlist_cover(tmp_path, "New title", playlist_id, url) == cover
+        assert cover.stat().st_mtime == 1_500_000_000
+        assert len(list(playlist.parent.iterdir())) == 2

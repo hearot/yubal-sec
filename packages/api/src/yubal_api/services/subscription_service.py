@@ -1,5 +1,6 @@
 """Subscription business logic service."""
 
+import builtins
 import logging
 from datetime import UTC, datetime
 from uuid import UUID
@@ -56,7 +57,12 @@ class SubscriptionService:
             raise SubscriptionNotFoundError(subscription_id)
         return sub
 
-    def create(self, url: str, max_items: int | None = None) -> Subscription:
+    def create(
+        self,
+        url: str,
+        max_items: int | None = None,
+        smart_playlists: builtins.list[str] | None = None,
+    ) -> Subscription:
         existing = self._repository.get_by_url(url)
         if existing is not None:
             raise SubscriptionConflictError(
@@ -84,6 +90,7 @@ class SubscriptionService:
             name=metadata.title,
             thumbnail_url=metadata.thumbnail_url,
             enabled=True,
+            smart_playlists=smart_playlists or [],
             max_items=max_items,
             created_at=datetime.now(UTC),
         )

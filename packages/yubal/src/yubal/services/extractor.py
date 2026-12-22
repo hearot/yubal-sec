@@ -248,6 +248,17 @@ class MetadataExtractorService:
         skipped_by_reason: dict[SkipReason, int] = {}
         skipped_tracks: list[tuple[PlaylistTrack, SkipReason]] = []
 
+        # Even an empty response needs an identity so a sync can report the
+        # previous playlist as preserved.
+        if not tracks:
+            yield ExtractProgress(
+                current=0,
+                total=0,
+                playlist_total=playlist_total,
+                track=None,
+                playlist_info=playlist_info,
+            )
+
         for track in tracks:
             self._check_cancellation(cancel_token)
 
@@ -309,6 +320,14 @@ class MetadataExtractorService:
                     skipped_by_reason.get(skip_reason, 0) + 1
                 )
                 skipped_tracks.append((track, skip_reason))
+                yield ExtractProgress(
+                    current=extracted_count,
+                    total=total,
+                    playlist_total=playlist_total,
+                    skipped_by_reason=skipped_by_reason.copy(),
+                    track=None,
+                    playlist_info=playlist_info,
+                )
                 logger.debug(
                     "Skipped track '%s': %s",
                     track.title,
@@ -638,7 +657,7 @@ class MetadataExtractorService:
         if album:
             return (
                 self._build_metadata_with_album_info(
-                    track, album, video_type, search_atv_id
+                    track, album, video_type, search_atv_id, album_id
                 ),
                 None,
             )
@@ -921,6 +940,7 @@ class MetadataExtractorService:
         album: Album,
         video_type: VideoType,
         search_atv_id: str | None,
+        album_id: str | None,
     ) -> TrackMetadata:
         """Build enriched track metadata using album information.
 
@@ -968,6 +988,22 @@ class MetadataExtractorService:
             title=track_title,
             artists=[a.name for a in track_artists],
             album=album.title,
+            youtube_album_id=album_id,
+            album_type=album.album_type,
+            artist_cover_url=(
+                _get_square_thumbnail(album.artists[0].thumbnails)
+                if len(album.artists) == 1 and album.artists[0].id
+                else None
+            ),
+            disc_number=(album_track.disc_number if album_track else None)
+            or track.disc_number,
+            is_explicit=(
+                album_track.is_explicit
+                if album_track and album_track.is_explicit is not None
+                else track.is_explicit
+            ),
+            composers=(album_track.composers if album_track else []) or track.composers,
+            producers=(album_track.producers if album_track else []) or track.producers,
             album_artists=[a.name for a in album.artists],
             track_number=track_number,
             total_tracks=len(album.tracks) if album.tracks else None,
@@ -1059,6 +1095,11 @@ class MetadataExtractorService:
             title=track.title,
             artists=artists,
             album=track.album.name if track.album else track.title,
+            youtube_album_id=track.album.id if track.album else None,
+            disc_number=track.disc_number,
+            is_explicit=track.is_explicit,
+            composers=track.composers,
+            producers=track.producers,
             album_artists=artists,
             track_number=None,
             total_tracks=None,

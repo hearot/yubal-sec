@@ -32,6 +32,7 @@ class SkipReason(StrEnum):
     - Download: FILE_EXISTS
     """
 
+    NOT_REQUESTED = "not_requested"
     FILE_EXISTS = "file_exists"
     UNSUPPORTED_VIDEO_TYPE = "unsupported_video_type"
     UGC = "ugc"
@@ -42,6 +43,8 @@ class SkipReason(StrEnum):
     def label(self) -> str:
         """Human-readable label for display."""
         match self:
+            case SkipReason.NOT_REQUESTED:
+                return "outside retry selection"
             case SkipReason.FILE_EXISTS:
                 return "file exists"
             case SkipReason.UNSUPPORTED_VIDEO_TYPE:

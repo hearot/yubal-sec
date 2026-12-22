@@ -7,7 +7,9 @@ import {
   syncSubscription as syncSubscriptionApi,
   updateSubscription as updateSubscriptionApi,
   type SchedulerStatus,
+  type SmartPlaylists,
   type Subscription,
+  type SubscriptionUpdate,
 } from "@/api/subscriptions";
 import { showErrorToast, showSuccessToast } from "@/lib/toast";
 import { useCallback, useEffect, useState } from "react";
@@ -16,11 +18,15 @@ export interface UseSubscriptionsResult {
   subscriptions: Subscription[];
   schedulerStatus: SchedulerStatus | null;
   isLoading: boolean;
-  addSubscription: (url: string, maxItems?: number) => Promise<boolean>;
+  addSubscription: (
+    url: string,
+    maxItems?: number,
+    presets?: SmartPlaylists,
+  ) => Promise<boolean>;
   updateSubscription: (
     id: string,
-    updates: { enabled?: boolean },
-  ) => Promise<void>;
+    updates: SubscriptionUpdate,
+  ) => Promise<boolean>;
   deleteSubscription: (id: string) => Promise<void>;
   syncSubscription: (id: string) => Promise<void>;
   syncAll: () => Promise<void>;
@@ -38,8 +44,12 @@ export function useSubscriptions(): UseSubscriptionsResult {
   }, []);
 
   const addSubscription = useCallback(
-    async (url: string, maxItems?: number): Promise<boolean> => {
-      const result = await addSubscriptionApi(url, maxItems);
+    async (
+      url: string,
+      maxItems?: number,
+      presets?: SmartPlaylists,
+    ): Promise<boolean> => {
+      const result = await addSubscriptionApi(url, maxItems, presets);
       if (!result.success) {
         showErrorToast("Failed to add subscription", result.error);
         return false;
@@ -51,15 +61,18 @@ export function useSubscriptions(): UseSubscriptionsResult {
   );
 
   const updateSubscription = useCallback(
-    async (id: string, updates: { enabled?: boolean }) => {
-      const result = await updateSubscriptionApi(id, updates);
+    async (id: string, updates: SubscriptionUpdate) => {
+      const result = await updateSubscriptionApi(id, updates).catch(() => null);
       if (result === null) {
         showErrorToast("Update failed", "Could not update subscription");
-        return;
+        return false;
       }
-      await fetchSubscriptions();
+      setSubscriptions((items) =>
+        items.map((item) => (item.id === id ? result : item)),
+      );
+      return true;
     },
-    [fetchSubscriptions],
+    [],
   );
 
   const deleteSubscription = useCallback(

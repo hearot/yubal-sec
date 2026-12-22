@@ -187,10 +187,18 @@ class TestReplayGainServiceCommandBuilding:
         return [Path("/music/track1.opus"), Path("/music/track2.opus")]
 
     def test_build_command_album_mode_opus(
-        self, service: ReplayGainService, files: list[Path]
+        self, service: ReplayGainService, tmp_path: Path
     ) -> None:
-        """Should build correct command for Opus album mode."""
-        cmd = service._build_command(files, AudioCodec.OPUS, album_mode=True)
+        """Opus gain must use the RFC 7845 reference loudness."""
+        files = [tmp_path / "01.opus", tmp_path / "02.opus"]
+        for path in files:
+            path.touch()
+        with (
+            patch("shutil.which", return_value="rsgain"),
+            patch("subprocess.run", return_value=MagicMock(returncode=0)) as run,
+        ):
+            assert service.apply_replaygain(files, AudioCodec.OPUS, album_mode=True)
+        cmd = run.call_args.args[0]
 
         assert cmd[0] == "rsgain"
         assert cmd[1] == "custom"
@@ -198,7 +206,7 @@ class TestReplayGainServiceCommandBuilding:
         assert cmd[cmd.index("-s") + 1] == "i"
         assert "-a" in cmd
         assert "-o" in cmd
-        assert cmd[cmd.index("-o") + 1] == "r"
+        assert cmd[cmd.index("-o") + 1] == "s"
         assert str(files[0]) in cmd
         assert str(files[1]) in cmd
 

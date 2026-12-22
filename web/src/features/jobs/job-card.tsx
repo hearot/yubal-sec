@@ -1,6 +1,7 @@
 import type { Job, JobStatus } from "@/api/jobs";
 import { formatDateTime } from "@/lib/format";
 import { isActive, isFinished, isRunning } from "@/lib/job-status";
+import { isValidUrl } from "@/lib/url";
 import {
   Button,
   buttonVariants,
@@ -17,17 +18,21 @@ import {
   ExternalLinkIcon,
   Loader2,
   Loader2Icon,
+  MusicIcon,
   Trash2Icon,
   XCircleIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { JobChip } from "./job-chip";
+import { JobResult } from "./job-result";
 
 type Props = {
   job: Job;
   onCancel?: (jobId: string) => void;
   onDelete?: (jobId: string) => void;
+  onRetry: (jobId: string) => Promise<void>;
 };
 
 type ProgressColor = "default" | "accent" | "success" | "warning" | "danger";
@@ -101,20 +106,24 @@ function Thumbnail({
   status: JobStatus;
   hasPartialFailures?: boolean;
 }) {
+  const [unavailable, setUnavailable] = useState<string>();
   const statusIcon = (
     <StatusIcon status={status} hasPartialFailures={hasPartialFailures} />
   );
 
   return (
     <div className="relative h-18 w-18 shrink-0">
-      {url ? (
+      {url && url !== unavailable ? (
         <img
           src={url}
           alt=""
+          onError={() => setUnavailable(url)}
           className="h-full w-full rounded-sm object-cover"
         />
       ) : (
-        <div className="bg-surface-tertiary flex h-full w-full shrink-0 items-center justify-center rounded-sm"></div>
+        <div className="bg-surface-tertiary text-muted grid h-full w-full place-items-center rounded-sm">
+          <MusicIcon size={26} strokeWidth={1.6} aria-hidden />
+        </div>
       )}
       <div className="bg-surface-secondary/80 absolute right-0.5 bottom-0.5 z-10 grid h-6 w-6 place-items-center rounded-full">
         {statusIcon}
@@ -195,13 +204,14 @@ function ContentInfo({
   );
 }
 
-export function JobCard({ job, onCancel, onDelete }: Props) {
+export function JobCard({ job, onCancel, onDelete, onRetry }: Props) {
   const isJobActive = isActive(job.status);
   const isJobRunning = isRunning(job.status);
   const isJobFinished = isFinished(job.status);
   const { content_info, download_stats } = job;
   const hasPartialFailures =
-    job.status === "completed" && (download_stats?.failed ?? 0) > 0;
+    job.status === "completed" &&
+    (job.outcome === "partial" || (download_stats?.failed ?? 0) > 0);
   const opacity = job.status === "cancelled" ? "opacity-50" : "";
 
   return (
@@ -232,22 +242,24 @@ export function JobCard({ job, onCancel, onDelete }: Props) {
           )}
         </div>
 
-        <a
-          href={job.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Open source"
-          className={cn(
-            buttonVariants({
-              size: "sm",
-              variant: "ghost",
-              isIconOnly: true,
-            }),
-            "icon-action shrink-0 md:not-group-hover:hidden",
-          )}
-        >
-          <ExternalLinkIcon className="h-4 w-4" />
-        </a>
+        {isValidUrl(job.url) && (
+          <a
+            href={job.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open source"
+            className={cn(
+              buttonVariants({
+                size: "sm",
+                variant: "ghost",
+                isIconOnly: true,
+              }),
+              "icon-action shrink-0 md:not-group-hover:hidden",
+            )}
+          >
+            <ExternalLinkIcon className="h-4 w-4" />
+          </a>
+        )}
 
         {isJobActive && onCancel && (
           <Button
@@ -276,6 +288,7 @@ export function JobCard({ job, onCancel, onDelete }: Props) {
         )}
       </Card.Content>
 
+      {isJobFinished && <JobResult job={job} onRetry={onRetry} />}
       {isJobRunning && (
         <Card.Footer className="gap-2">
           <ProgressBar

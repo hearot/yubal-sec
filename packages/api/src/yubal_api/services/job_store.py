@@ -9,11 +9,13 @@ from datetime import datetime
 from uuid import UUID
 
 from yubal import AudioCodec, PhaseStats
+from yubal.models.results import PlaylistDownloadResult
 
 from yubal_api.domain.enums import JobSource, JobStatus
 from yubal_api.domain.job import ContentInfo, Job
 from yubal_api.domain.types import Clock, IdGenerator
 from yubal_api.services.job_event_bus import JobEventBus
+from yubal_api.services.library import LibraryImport
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +120,19 @@ class JobStore:
         with self._locked():
             return self._jobs.get(job_id)
 
+    @property
+    def idle(self) -> bool:
+        with self._locked():
+            return self._active_job_id is None and all(
+                job.status.is_finished for job in self._jobs.values()
+            )
+
+    def update_import(self, job_id: str, state: LibraryImport) -> None:
+        with self._locked():
+            if job := self._jobs.get(job_id):
+                job.library_import = state
+                self._event_bus.emit_updated(job)
+
     def get_all(self) -> list[Job]:
         """Get all jobs in FIFO order (oldest first).
 
@@ -177,6 +192,8 @@ class JobStore:
         progress: float | None = None,
         content_info: ContentInfo | None = None,
         download_stats: PhaseStats | None = None,
+        files: PlaylistDownloadResult | None = None,
+        import_pending: bool = False,
         started_at: datetime | None = None,
     ) -> Job | None:
         """Update job status and related fields atomically.
@@ -199,6 +216,14 @@ class JobStore:
             if job.status.is_finished:
                 return job
 
+            if files:
+                job.library_changes = files.library_changes
+                job.playlist_preserved = files.playlist_preserved
+                job.outcome = "partial" if files.partial else "complete"
+                job.retryable_ids = files.retryable_ids
+                job.retryable_tracks = len(files.retryable_ids)
+                if import_pending:
+                    job.library_import = LibraryImport(status="pending")
             self._apply_updates(
                 job,
                 status=status,

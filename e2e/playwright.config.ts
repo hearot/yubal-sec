@@ -1,13 +1,18 @@
 import { defineConfig } from "@playwright/test";
 import path from "path";
+import os from "node:os";
+import { mkdtempSync } from "node:fs";
 
 const ROOT = path.resolve(__dirname, "..");
 
 function serverEnv(name: string, extra: Record<string, string> = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "yubal-e2e-" + name + "-"));
   return {
+    YUBAL_AUTH: "off",
     YUBAL_ROOT: ROOT,
-    YUBAL_DATA: `/tmp/yubal-e2e-${name}/data`,
-    YUBAL_CONFIG: `/tmp/yubal-e2e-${name}/config`,
+    YUBAL_DATA: path.join(root, "data"),
+    YUBAL_CONFIG: path.join(root, "config"),
+    YUBAL_TEMP: path.join(root, "temp"),
     YUBAL_SCHEDULER_ENABLED: "false",
     YUBAL_LOG_LEVEL: "WARNING",
     ...extra,
@@ -21,6 +26,7 @@ export default defineConfig({
   fullyParallel: false,
   use: {
     headless: true,
+    channel: process.env.YUBAL_E2E_CHANNEL,
   },
   projects: [
     {

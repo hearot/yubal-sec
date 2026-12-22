@@ -9,7 +9,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
-from yubal.utils.filename import format_playlist_filename
+from yubal.utils.atomic import write_if_changed
+from yubal.utils.playlist import cover_checksum, playlist_header, playlist_path
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,8 @@ def write_playlist_cover(
     cover_url: str | None,
     *,
     ascii_filenames: bool = False,
+    playlists_dir: str = "_Playlists",
+    changed: set[Path] | None = None,
 ) -> Path | None:
     """Write a playlist cover image as a sidecar file.
 
@@ -185,21 +188,42 @@ def write_playlist_cover(
     if not cover_url:
         return None
 
-    cover_data = fetch_cover(cover_url)
-    if not cover_data:
-        return None
-
-    # Create _Playlists directory
-    playlists_dir = base_path / "_Playlists"
-    playlists_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build cover file path with ID suffix
-    filename = format_playlist_filename(
-        playlist_name, playlist_id, ascii_filenames=ascii_filenames
+    m3u = playlist_path(
+        base_path,
+        playlist_name,
+        playlist_id,
+        ascii_filenames=ascii_filenames,
+        playlists_dir=playlists_dir,
     )
-    cover_path = playlists_dir / f"{filename}.jpg"
-    cover_path.write_bytes(cover_data)
+    cover_path = m3u.with_suffix(".jpg")
+    if cover_path.is_symlink():
+        return None
+    existing = cover_path.is_file()
+    managed_digest = None
+    if existing:
+        managed_digest = playlist_header(m3u).cover_digest
+        if not managed_digest or managed_digest != cover_checksum(cover_path):
+            return cover_path
+
+    cover_data = fetch_cover(cover_url)
+    if cover_path.is_symlink() or not cover_path.parent.resolve().is_relative_to(
+        base_path.resolve()
+    ):
+        return None
+    if existing:
+        # A local edit may have arrived while the cover was downloading.
+        if not cover_path.is_file():
+            return None
+        if managed_digest != cover_checksum(cover_path):
+            return cover_path
+    if not cover_data:
+        return cover_path if existing else None
+    if (
+        write_if_changed(cover_path, cover_data, overwrite=existing)
+        and changed is not None
+    ):
+        changed.add(cover_path)
 
     logger.debug("Wrote playlist cover: %s", cover_path)
 
-    return cover_path
+    return cover_path if cover_path.is_file() else None

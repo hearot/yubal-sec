@@ -30,6 +30,55 @@ def extract_all(
 class TestMetadataExtractorService:
     """Tests for MetadataExtractorService."""
 
+    def test_extract_keeps_source_id_release_type_and_track_credits(
+        self, sample_playlist: Playlist, sample_album: Album
+    ) -> None:
+        raw = sample_album.model_dump(by_alias=True)
+        raw.update({"type": "EP", "isExplicit": True})
+        raw["tracks"][0].update(
+            {
+                "videoId": "video123",
+                "discNumber": "2",
+                "isExplicit": True,
+                "composers": [{"name": "Composer"}, None, "Co-writer"],
+                "producers": ["Producer", "Producer", ""],
+            }
+        )
+        client = MockYTMusicClient(
+            playlist=sample_playlist, album=Album.model_validate(raw)
+        )
+        (track,) = extract_all(
+            MetadataExtractorService(client),
+            "https://music.youtube.com/playlist?list=PLx",
+        )
+        assert track.youtube_album_id == "album123"
+        assert track.album_type == "EP"
+        assert track.disc_number == 2
+        assert track.is_explicit is True
+        assert track.composers == ["Composer", "Co-writer"]
+        assert track.producers == ["Producer"]
+
+        # A release badge is insufficient to label each individual track.
+        raw["tracks"][0].update(
+            {
+                "isExplicit": None,
+                "discNumber": "unknown",
+                "producers": None,
+            }
+        )
+        raw["type"] = "Unknown"
+        client = MockYTMusicClient(
+            playlist=sample_playlist, album=Album.model_validate(raw)
+        )
+        (track,) = extract_all(
+            MetadataExtractorService(client),
+            "https://music.youtube.com/playlist?list=PLx",
+        )
+        assert track.album_type is None
+        assert track.disc_number is None
+        assert track.is_explicit is None
+        assert not track.producers
+
     def test_extract_basic(
         self,
         mock_client: MockYTMusicClient,

@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { errorMessage } from "./errors";
 import type { components } from "./schema";
 
 export type Job = components["schemas"]["Job"];
@@ -47,6 +48,18 @@ export async function createJob(
     return { success: false, error: "Failed to create job" };
   }
 
+  return { success: true, jobId: data.id };
+}
+
+export async function retryJob(jobId: string): Promise<CreateJobResult> {
+  const { data, error } = await api.POST("/jobs/{job_id}/retry", {
+    params: { path: { job_id: jobId } },
+  });
+  if (error)
+    return {
+      success: false,
+      error: errorMessage(error, "Could not retry this job"),
+    };
   return { success: true, jobId: data.id };
 }
 

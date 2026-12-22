@@ -798,3 +798,52 @@ class TestCancellation:
 
             with pytest.raises(CancellationError, match="Download cancelled"):
                 downloader.download("test_video_id", output_path, cancel_token=token)
+
+
+def test_word_timing_preserves_local_lrc(
+    sample_track: TrackMetadata, tmp_path: Path
+) -> None:
+    track = sample_track.model_copy(update={"duration_seconds": 90})
+    config = DownloadConfig(base_path=tmp_path, word_synced_lyrics=True)
+    service = DownloadService(config, MockDownloader())
+    audio = service.download_track(track).output_path
+    assert audio
+    audio.with_suffix(".lrc").write_text("Local edit")
+    words = 'version: "1.0"\nlines: [{start_ms: 0, words: [{start_ms: 0, text: Hi}]}]'
+    with patch("yubal.services.lyrics.httpx.get") as request:
+        request.return_value.json.return_value = {
+            "syncedLyrics": "Hi",
+            "hasWordSync": True,
+            "lyricsfile": words,
+        }
+        assert service.download_track(track).lyrics_written == 1
+        assert request.call_args.kwargs["params"]["album_name"] == track.album
+        assert audio.with_suffix(".yaml").read_text() == words
+        assert audio.with_suffix(".lrc").read_text() == "Local edit"
+        assert service.download_track(track).lyrics_written == 0
+
+
+def test_selective_retry_skips_new_track(
+    sample_track: TrackMetadata, download_config: DownloadConfig
+) -> None:
+    service = DownloadService(download_config, MockDownloader())
+    new = sample_track.model_copy(update={"title": "New", "atv_video_id": "new"})
+    retry = list(service.download_tracks([sample_track, new], retry_ids={"atv456"}))
+    assert retry[0].result.status == DownloadStatus.SUCCESS
+    assert retry[1].result.output_path is None
+
+
+def test_reject_external_audio_directory(
+    tmp_path: Path, sample_track: TrackMetadata
+) -> None:
+    base = tmp_path / "music"
+    base.mkdir()
+    outside = tmp_path / "separate"
+    outside.mkdir()
+    try:
+        (base / "Test Artist").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks are unavailable")
+    service = DownloadService(DownloadConfig(base_path=base), MockDownloader())
+    assert service.download_track(sample_track).status == DownloadStatus.FAILED
+    assert not list(outside.iterdir())

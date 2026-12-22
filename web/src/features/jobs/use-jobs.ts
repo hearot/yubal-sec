@@ -3,13 +3,14 @@ import {
   cancelJob as cancelJobApi,
   createJob,
   deleteJob as deleteJobApi,
+  retryJob as retryJobApi,
   type Job,
   type JobEvent,
 } from "@/api/jobs";
 import { useAuth } from "@/features/auth/auth-context";
 import { basePath } from "@/lib/base-path";
 import { isActive } from "@/lib/job-status";
-import { showErrorToast } from "@/lib/toast";
+import { showErrorToast, showSuccessToast } from "@/lib/toast";
 
 const SSE_URL = `${basePath}/api/jobs/sse`;
 const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000] as const;
@@ -140,6 +141,17 @@ export function useJobsState() {
     }
   }, []);
 
+  const retryJob = useCallback(async (jobId: string) => {
+    try {
+      const result = await retryJobApi(jobId);
+      if (result.success)
+        showSuccessToast("Retry queued", "Failed tracks will download again");
+      else showErrorToast("Retry failed", result.error);
+    } catch {
+      showErrorToast("Retry failed", "Could not reach the server");
+    }
+  }, []);
+
   const hasActiveJobs = jobs.some((j) => isActive(j.status));
 
   return {
@@ -148,6 +160,7 @@ export function useJobsState() {
     isLoading,
     isOffline,
     startJob,
+    retryJob,
     cancelJob,
     deleteJob,
   };

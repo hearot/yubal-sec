@@ -28,6 +28,8 @@ let
   '';
 in
 {
+  imports = [ ./navidrome.nix ];
+
   options.services.yubal = {
     enable = lib.mkEnableOption "yubal, a self-hosted YouTube Music downloader";
 
@@ -133,6 +135,16 @@ in
           Read like {option}`services.yubal.auth.passwordFile`.
         '';
       };
+
+      botKeyFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.externalPath;
+        default = null;
+        example = "/run/secrets/yubal-bot-key";
+        description = ''
+          File with one dedicated bot API key of at least 32 characters.
+          Read like {option}`services.yubal.auth.passwordFile`.
+        '';
+      };
     };
 
     settings = lib.mkOption {
@@ -149,6 +161,8 @@ in
           YUBAL_TZ = "Europe/Rome";
           YUBAL_SCHEDULER_CRON = "0 4 * * *";
           YUBAL_AUDIO_FORMAT = "m4a";
+          YUBAL_WORD_SYNCED_LYRICS = true;
+          YUBAL_PLAYLISTS_DIR = "Playlists";
         }
       '';
       description = ''
@@ -189,6 +203,7 @@ in
             cfg.settings ? YUBAL_AUTH
             || cfg.settings ? YUBAL_AUTH_PASSWORD_FILE
             || cfg.settings ? YUBAL_API_KEY_FILE
+            || cfg.settings ? YUBAL_BOT_KEY_FILE
           );
         message = "services.yubal.settings: use the services.yubal.auth options for authentication.";
       }
@@ -251,6 +266,9 @@ in
       // lib.optionalAttrs (cfg.auth.apiKeyFile != null) {
         YUBAL_API_KEY_FILE = "${credentialsDir}/api-keys";
       }
+      // lib.optionalAttrs (cfg.auth.botKeyFile != null) {
+        YUBAL_BOT_KEY_FILE = "${credentialsDir}/bot-key";
+      }
       // lib.mapAttrs (
         _: value: if lib.isBool value then lib.boolToString value else toString value
       ) cfg.settings;
@@ -260,7 +278,8 @@ in
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         LoadCredential =
           lib.optional (cfg.auth.passwordFile != null) "password:${cfg.auth.passwordFile}"
-          ++ lib.optional (cfg.auth.apiKeyFile != null) "api-keys:${cfg.auth.apiKeyFile}";
+          ++ lib.optional (cfg.auth.apiKeyFile != null) "api-keys:${cfg.auth.apiKeyFile}"
+          ++ lib.optional (cfg.auth.botKeyFile != null) "bot-key:${cfg.auth.botKeyFile}";
         Restart = "on-failure";
         RestartSec = 10;
 

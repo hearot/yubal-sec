@@ -4,7 +4,6 @@ import asyncio
 import logging
 import mimetypes
 import re
-import shutil
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -27,7 +26,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import HTMLResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
-from yubal import cleanup_part_files
 
 from yubal_api.api.container import Services
 from yubal_api.api.exceptions import register_exception_handlers
@@ -37,6 +35,7 @@ from yubal_api.api.routes import (
     health,
     info,
     jobs,
+    library,
     logs,
     scheduler,
     subscriptions,
@@ -61,6 +60,7 @@ from yubal_api.services.auth_service import AuthService
 from yubal_api.services.job_event_bus import JobEventBus
 from yubal_api.services.job_executor import JobExecutor
 from yubal_api.services.job_store import JobStore
+from yubal_api.services.library import LibraryJournal
 from yubal_api.services.log_buffer import BufferHandler, LogBuffer
 from yubal_api.services.playlist_info_service import PlaylistInfoService
 from yubal_api.services.scheduler import Scheduler
@@ -136,6 +136,7 @@ def create_auth_service(engine: Engine) -> AuthService:
         enabled=settings.auth,
         password=settings.load_auth_password(),
         static_keys=settings.load_api_keys(),
+        scoped_keys=settings.load_scoped_keys(),
     )
     if not auth.enabled:
         logger.warning(
@@ -196,7 +197,18 @@ def create_services(repository: SubscriptionRepository) -> Services:
         playlist_info=playlist_info,
     )
 
+    journal = (
+        LibraryJournal(settings.config / "library-import.sqlite")
+        if settings.library_import_enabled
+        else None
+    )
+    if journal:
+        journal.recover()
     job_executor = JobExecutor(
+        library=journal,
+        index_path=settings.library_index_path,
+        playlists_dir=settings.playlists_dir,
+        word_synced_lyrics=settings.word_synced_lyrics,
         job_store=job_store,
         base_path=settings.data,
         audio_format=settings.audio_format,
@@ -223,6 +235,7 @@ def create_services(repository: SubscriptionRepository) -> Services:
     shutdown_coordinator.set_job_executor(job_executor)
 
     return Services(
+        library=journal,
         job_store=job_store,
         job_executor=job_executor,
         shutdown_coordinator=shutdown_coordinator,
@@ -248,6 +261,7 @@ def create_api_router() -> APIRouter:
     protected.include_router(auth.keys_router)
     protected.include_router(info.router)
     protected.include_router(jobs.router)
+    protected.include_router(library.router)
     protected.include_router(logs.router)
     protected.include_router(cookies.router)
     protected.include_router(subscriptions.router)
@@ -313,12 +327,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Suppress logging to prevent post-prompt messages
     suppress_logging()
 
-    # Clean up .part files from incomplete downloads (delegated to yubal)
-    cleanup_part_files(settings.data)
-
-    # Clean temp directory
-    if settings.temp.exists():
-        shutil.rmtree(settings.temp, ignore_errors=True)
+    # Downloads own their staging directories. A shared library or temp folder
+    # can also contain unrelated files that this process must never remove.
+    engine.dispose()
 
     services.close()
 

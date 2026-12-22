@@ -135,3 +135,25 @@ class TestPlaylistWithNullAlbumId:
         assert playlist.tracks[0].album is not None
         assert playlist.tracks[0].album.id is None
         assert playlist.tracks[0].album.name == "Album"
+
+
+def test_legacy_playlist_result_defaults_to_no_changes() -> None:
+    from yubal.models.results import PlaylistDownloadResult
+    from yubal.models.track import PlaylistInfo
+
+    result = PlaylistDownloadResult(
+        playlist_info=PlaylistInfo(playlist_id="PLtest"), download_results=[]
+    )
+    assert result.library_changes.model_dump() == {
+        "audio": 0,
+        "playlists": 0,
+        "covers": 0,
+        "lyrics": 0,
+        "metadata": 0,
+    }
+    assert not result.changed_directories
+    assert not result.playlist_preserved
+    assert not result.playlist_tracks
+    assert result.playlist_name is None
+    assert not result.retryable_ids
+    assert not result.partial

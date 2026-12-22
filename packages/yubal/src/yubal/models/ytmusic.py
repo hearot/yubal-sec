@@ -6,7 +6,14 @@ the YouTube Music API. They may change if the API changes.
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 __all__ = [
     "Album",
@@ -39,6 +46,19 @@ class Artist(YTMusicModel):
 
     name: str
     id: str | None = None
+    thumbnails: list[Thumbnail] = Field(default_factory=list)
+
+    @field_validator("thumbnails", mode="before")
+    @classmethod
+    def _valid_portraits(cls, value: Any) -> list[Thumbnail]:
+        portraits = []
+        if isinstance(value, list):
+            for entry in value:
+                try:
+                    portraits.append(Thumbnail.model_validate(entry))
+                except ValidationError:
+                    continue
+        return portraits
 
 
 class AlbumRef(YTMusicModel):
@@ -48,7 +68,43 @@ class AlbumRef(YTMusicModel):
     name: str
 
 
-class PlaylistTrack(YTMusicModel):
+class TrackCredits(YTMusicModel):
+    """Optional track-level data. Ignore malformed extras on a valid track."""
+
+    is_explicit: bool | None = Field(default=None, alias="isExplicit")
+    disc_number: int | None = Field(default=None, alias="discNumber")
+    composers: list[str] = Field(
+        default_factory=list, validation_alias=AliasChoices("composers", "composer")
+    )
+    producers: list[str] = Field(
+        default_factory=list, validation_alias=AliasChoices("producers", "producer")
+    )
+
+    @field_validator("is_explicit", mode="before")
+    @classmethod
+    def _explicit_flag(cls, value: Any) -> bool | None:
+        return value if isinstance(value, bool) else None
+
+    @field_validator("disc_number", mode="before")
+    @classmethod
+    def _disc_number(cls, value: Any) -> int | None:
+        text = str(value)
+        if text.isdecimal() and len(text) <= 4 and int(text) > 0:
+            return int(text)
+        return None
+
+    @field_validator("composers", "producers", mode="before")
+    @classmethod
+    def _credit_names(cls, value: Any) -> list[str]:
+        names = []
+        for credit in value if isinstance(value, list) else [value]:
+            name = credit.get("name") if isinstance(credit, dict) else credit
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+        return list(dict.fromkeys(names))
+
+
+class PlaylistTrack(TrackCredits):
     """Track in a playlist."""
 
     video_id: str = Field(alias="videoId")
@@ -79,7 +135,7 @@ class Playlist(YTMusicModel):
         return len(self.unavailable_tracks_raw)
 
 
-class AlbumTrack(YTMusicModel):
+class AlbumTrack(TrackCredits):
     """Track in an album.
 
     A track that is not available (greyed out on YouTube Music) comes without
@@ -106,6 +162,13 @@ class Album(YTMusicModel):
     year: str | None = None
     thumbnails: list[Thumbnail]
     tracks: list[AlbumTrack]
+    album_type: str | None = Field(default=None, alias="type")
+
+    @field_validator("album_type", mode="before")
+    @classmethod
+    def _album_type(cls, value: Any) -> str | None:
+        known = {"album": "Album", "ep": "EP", "single": "Single"}
+        return known.get(str(value).strip().casefold())
 
 
 class SearchResult(YTMusicModel):

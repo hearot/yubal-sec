@@ -37,7 +37,7 @@ Besides those:
 - **Sturdier downloads** — one odd track (no artist, no duration, a lyrics server answering garbage) no longer fails the whole job, an album with an unavailable track keeps its track numbers and year, and a download cancelled halfway leaves no untagged file behind
 - **Bug fixes** — in the job queue (cancelling a job that is about to start, timeouts overlapping with the next job), the scheduler (it no longer stops after a failed run), live logs, and the cookies uploaded while it is running (`HttpOnly` ones included)
 
-The library it writes is the same: the two can be swapped over the same `data` and `config` folders. With [`YUBAL_AUTH=off`](#without-a-login) it accepts the clients of yubal as they are. The [Telegram bot](https://github.com/hearot/yubal-telegram-bot) works with both.
+Music remains in standard audio and playlist formats. Back up the configuration directory before upgrading. The API migrates the subscription database on startup. With [`YUBAL_AUTH=off`](#without-a-login) it accepts the clients of yubal as they are. The [Telegram bot](https://github.com/hearot/yubal-telegram-bot) works with both.
 
 Bugs of yubal itself are best reported to the [original project](https://github.com/guillevc/yubal/issues) — after checking that they are not due to what this fork changes, which its author knows nothing about.
 
@@ -227,6 +227,8 @@ nix run github:hearot/yubal-sec#cli -- --help
 | `dataDir`         | Music library, readable by everyone for media servers               | `/var/lib/yubal/data` |
 | `user` / `group`  | Who yubal runs as, and who owns the library                         | `yubal`               |
 | `auth.passwordFile` | File with the password of the web interface                       | `null`                |
+| `auth.botKeyFile` | One restricted API key for the download bot | `null` |
+| `navidrome.enable` | Run the [separate scan worker](docs/navidrome-worker.md) | `false` |
 | `auth.apiKeyFile` | File with API keys set by you, one per line                         | `null`                |
 | `auth.enable`     | `false` to run [without a login](#without-a-login)                  | `true`                |
 | `settings`        | Any [option](#%EF%B8%8F-configuration), as environment variables    | `{ }`                 |
@@ -260,6 +262,18 @@ It is **closed until configured**: without a password, and without a key, every 
 The password is not stored anywhere by yubal, and a wrong one costs time: after five attempts the pauses between them grow, up to 15 minutes. Changing it does not close the sessions that are open: `yubal-api logout-all` does.
 
 ### API keys
+
+For a Telegram bot, set `YUBAL_BOT_KEY_FILE` on the API server to a file
+containing one unique key (32 or more characters, no whitespace). Give the same
+key to the bot. It can read metadata, manage jobs and subscriptions, inspect
+library counters and queue a rescan. It has no access to cookie management,
+logs, key management or scan acknowledgements.
+
+Set `YUBAL_IMPORT_KEY_FILE` to a separate file for the optional worker. It can
+read jobs and pending changes, report scan results and request a rescan. The
+Navidrome player key belongs only to that worker. Keep both restricted keys
+out of the ordinary API key list. Existing unrestricted keys continue to work
+for normal client endpoints. Only a password session can manage keys.
 
 Create one for each program in the web interface, under **API keys** (the key icon): it is shown once, and only its fingerprint is kept. Or from a terminal:
 
@@ -304,6 +318,9 @@ With or without a login, yubal answers to requests made by **its own pages**, by
 | `YUBAL_AUDIO_QUALITY`           | Transcode quality (0=best, 10=worst)              | `0`              |
 | `YUBAL_SCHEDULER_ENABLED`       | Enable automatic scheduled sync                   | `true`           |
 | `YUBAL_SCHEDULER_CRON`          | Cron schedule for auto-sync                       | `0 0 * * *`      |
+| `YUBAL_PLAYLISTS_DIR` | Playlist folder relative to the music directory | `_Playlists` |
+| `YUBAL_WORD_SYNCED_LYRICS` | Write available word timings alongside LRC | `false` |
+| `YUBAL_LIBRARY_IMPORT_ENABLED` | Persist changes for an authenticated scan worker | `false` |
 | `YUBAL_FETCH_LYRICS`            | Fetch lyrics from lrclib.net                      | `true`           |
 | `YUBAL_YTMUSIC_LYRICS_FALLBACK` | Fall back to YouTube Music lyrics on lrclib miss  | `true`           |
 | `YUBAL_DOWNLOAD_UGC`            | Download user-generated content to `_Unofficial/` | `false`          |
@@ -325,7 +342,6 @@ With or without a login, yubal answers to requests made by **its own pages**, by
 | `YUBAL_ASCII_FILENAMES` | Transliterate unicode to ASCII      | `false`          |
 | `YUBAL_CORS_ORIGINS`    | Websites allowed to call the API    | `[]`             |
 | `YUBAL_ALLOWED_HOSTS`   | Host names yubal answers to         | any              |
-| `YUBAL_TEMP`            | Temp directory                      | System temp      |
 
 </details>
 
@@ -347,9 +363,28 @@ Tested with Navidrome, Jellyfin, and Gonic. Artists link correctly, even on trac
 <details>
 <summary>Detailed setup guides</summary>
 
+### Library and job API
+
+Authenticated clients can read `GET /api/library/stats` and `GET /api/library/status`.
+Counts reflect files observed by Yubal, including their last known availability.
+The index is local to the config directory. It never crawls the entire library.
+`GET /api/library/suggestions?artist=...&title=...` returns review candidates only.
+`POST /api/library/rescan` queues an incremental scan when the worker is enabled.
+
+Discover extensions through `GET /api/sec` and its `features` array. The queue
+keeps the existing terminal statuses. A completed job can have `outcome=partial`,
+`playlist_preserved=true`, and `retryable_tracks` greater than zero. Retry it
+with `POST /api/jobs/{job_id}/retry` before clearing the queue. The original
+playlist is fetched again and only the failed IDs are eligible for download.
+Each job reports `library_changes` separately from download counts. A zero audio
+count can still mean updated playlists or lyrics. Import requests survive API
+restarts and clearing jobs. Job history and retry selections are in memory.
+
 ### Navidrome
 
-No configuration required. Optionally, make imported playlists public:
+Start with the [library guide](docs/navidrome.md) for smart playlists, word timing, ReplayGain and verification. Navidrome can watch the music folder directly. The optional [scan worker](docs/navidrome-worker.md) handles delayed imports, selective scans and playlist verification. Use one scan trigger per library to avoid redundant work.
+
+Imported playlists follow the visibility policy of the server. To share them with all users, set
 
 ```bash
 ND_DEFAULTPLAYLISTPUBLICVISIBILITY=true

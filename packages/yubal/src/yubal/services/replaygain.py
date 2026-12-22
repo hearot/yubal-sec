@@ -184,9 +184,9 @@ class ReplayGainService:
         if album_mode:
             cmd.append("-a")
 
-        # Use RFC 7845 R128 tags for Opus files
+        # RFC 7845 requires R128 tags referenced to -23 LUFS.
         if codec == AudioCodec.OPUS:
-            cmd.extend(["-o", "r"])
+            cmd.extend(["-o", "s"])
 
         # Add file paths. A relative one may start with "-" (an artist named
         # "-M-"): rsgain would read it as an option.

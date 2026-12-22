@@ -67,6 +67,30 @@ class DownloadResult(BaseModel):
     error: str | None = None
     video_id_used: str | None = None
     skip_reason: SkipReason | None = None
+    verified: bool = False
+    lyrics_written: int = 0
+    covers_written: int = 0
+
+    @property
+    def retryable(self) -> bool:
+        """A download can be retried without fixing its source or credentials."""
+        if self.status != DownloadStatus.FAILED or not self.track.video_id:
+            return False
+        error = (self.error or "").casefold()
+        return not any(
+            reason in error
+            for reason in (
+                "authentication required",
+                "sign in",
+                "cookies",
+                "video unavailable",
+                "is unavailable",
+                "region-locked",
+                "removed",
+                "private video",
+                "no video id",
+            )
+        )
 
 
 def get_audio_bitrate(path: Path | None) -> int | None:
@@ -114,6 +138,18 @@ def aggregate_skip_reasons(
     return counts
 
 
+class LibraryChanges(BaseModel):
+    """Files created or updated during this run, grouped by change type."""
+
+    model_config = ConfigDict(frozen=True)
+
+    audio: int = 0
+    playlists: int = 0
+    covers: int = 0
+    lyrics: int = 0
+    metadata: int = 0
+
+
 class PlaylistDownloadResult(BaseModel):
     """Complete result of a playlist download operation.
 
@@ -132,6 +168,13 @@ class PlaylistDownloadResult(BaseModel):
     download_results: list[DownloadResult]
     m3u_path: Path | None = None
     cover_path: Path | None = None
+    library_changes: LibraryChanges = Field(default_factory=LibraryChanges)
+    changed_directories: list[str] = Field(default_factory=list)
+    playlist_preserved: bool = False
+    playlist_name: str | None = None
+    playlist_tracks: list[str] = Field(default_factory=list)
+    retryable_ids: list[str] = Field(default_factory=list)
+    partial: bool = False
 
     @property
     def success_count(self) -> int:

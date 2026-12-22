@@ -1,5 +1,6 @@
 """Subscription request/response schemas."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -9,20 +10,26 @@ from yubal_api.schemas.jobs import YouTubeMusicUrl
 from yubal_api.schemas.types import UTCDateTime
 
 
-class SubscriptionCreate(BaseModel):
+class Presets(BaseModel):
+    smart_playlists: list[Literal["never_played", "favorites", "rediscover"]] = Field(
+        default_factory=list, max_length=3
+    )
+
+
+class SubscriptionCreate(Presets):
     """Request to create a subscription."""
 
     url: YouTubeMusicUrl
     max_items: int | None = Field(default=None, ge=1, le=10000)
 
 
-class SubscriptionUpdate(BaseModel):
+class SubscriptionUpdate(Presets):
     """Request to update a subscription."""
 
     enabled: bool | None = None
 
 
-class SubscriptionResponse(BaseModel):
+class SubscriptionResponse(Presets):
     """Subscription response."""
 
     id: UUID

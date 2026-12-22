@@ -10,9 +10,16 @@ type Props = {
   isLoading: boolean;
   onCancel: (jobId: string) => void;
   onDelete: (jobId: string) => void;
+  onRetry: (jobId: string) => Promise<void>;
 };
 
-export function JobsPanel({ jobs, isLoading, onCancel, onDelete }: Props) {
+export function JobsPanel({
+  jobs,
+  isLoading,
+  onCancel,
+  onDelete,
+  onRetry,
+}: Props) {
   return (
     <Panel>
       <PanelHeader
@@ -40,6 +47,7 @@ export function JobsPanel({ jobs, isLoading, onCancel, onDelete }: Props) {
               <JobCard
                 key={job.id}
                 job={job}
+                onRetry={onRetry}
                 onCancel={isActive(job.status) ? onCancel : undefined}
                 onDelete={!isActive(job.status) ? onDelete : undefined}
               />

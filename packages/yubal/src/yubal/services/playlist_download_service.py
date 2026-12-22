@@ -1,18 +1,20 @@
 """High-level playlist download pipeline."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import nullcontext
 from pathlib import Path
 
 from yubal.client import YTMusicClient, YTMusicProtocol
 from yubal.config import PlaylistDownloadConfig
 from yubal.exceptions import CancellationError
+from yubal.lib.m3u import published_playlist
 from yubal.models.cancel import CancelToken
-from yubal.models.enums import ContentKind, DownloadStatus
+from yubal.models.enums import ContentKind, DownloadStatus, SkipReason
 from yubal.models.progress import ExtractProgress, PlaylistProgress
 from yubal.models.results import (
     DownloadResult,
+    LibraryChanges,
     PlaylistDownloadResult,
     aggregate_skip_reasons,
 )
@@ -26,6 +28,7 @@ from yubal.services.cache import ExtractionCache
 from yubal.services.download_service import DownloadService
 from yubal.services.extractor import MetadataExtractorService
 from yubal.services.replaygain import ReplayGainProtocol, ReplayGainService
+from yubal.utils.playlist import is_library_track
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +44,9 @@ class PlaylistDownloadService:
                    YouTube Music playlist, yielding progress after each track
     3. _execute_download_phase() - Phase 2: Downloads all tracks to disk using
                    yt-dlp, yielding progress after each download completion
-    4. _execute_composition_phase() - Phase 3: Generates M3U playlist files and
-                   saves cover art to filesystem
-    5. _execute_normalization_phase() - Phase 4: Applies ReplayGain tags using
+    4. _normalize_phase() - Phase 3: Applies ReplayGain tags using
                    rsgain (optional, only if apply_replaygain is enabled)
+    5. _compose_phase() - Phase 4: Saves cover art and publishes playlists
     6. _build_final_result() - Constructs the final result object with all
                    download outcomes and artifact paths
 
@@ -114,6 +116,8 @@ class PlaylistDownloadService:
         )
         self._composer = composer or PlaylistArtifactsService(
             ascii_filenames=config.download.ascii_filenames,
+            playlists_dir=config.playlists_dir,
+            smart_playlists=config.smart_playlists,
         )
         self._replaygain = replaygain or ReplayGainService()
         self._cache = ExtractionCache(config.cache_path) if config.cache_path else None
@@ -129,6 +133,9 @@ class PlaylistDownloadService:
         self,
         url: str,
         cancel_token: CancelToken | None = None,
+        *,
+        retry_ids: list[str] | None = None,
+        before_library_write: Callable[[], None] | None = None,
     ) -> Iterator[PlaylistProgress]:
         """Execute complete playlist download pipeline with progress updates.
 
@@ -145,13 +152,16 @@ class PlaylistDownloadService:
         Pipeline phases:
         1. "extracting" - Fetch track metadata from YouTube Music API
         2. "downloading" - Download audio files via yt-dlp (respects skip logic)
-        3. "composing" - Generate M3U playlist files and save cover art
-        4. "normalizing" - Apply ReplayGain tags (optional, if enabled)
+        3. "normalizing" - Apply ReplayGain tags (optional, if enabled)
+        4. "composing" - Save cover art and publish playlists
 
         Args:
             url: YouTube Music playlist URL.
             cancel_token: Optional token for cancellation support. Checked
                 before each phase starts (not during individual operations).
+            retry_ids: Limit network downloads to these video IDs, reusing
+                existing audio for the other entries in playlist order.
+            before_library_write: Called once before any track can write files.
 
         Yields:
             PlaylistProgress with phase indicator, counts, and phase-specific
@@ -172,6 +182,7 @@ class PlaylistDownloadService:
             ...         print(f"Downloaded: {result.track.title}")
         """
         # Check for cancellation before starting
+        self._last_result = None
         self._check_cancellation(cancel_token)
 
         # Log pipeline start
@@ -186,6 +197,8 @@ class PlaylistDownloadService:
             # Phase 1: Extract metadata (all URL types: track, album, playlist)
             extracted_tracks: list[TrackMetadata] = []
             playlist_info: PlaylistInfo | None = None
+            expected_count = 0
+            playlist_total = 0
 
             for progress, extract_progress in self._extract_phase(url, cancel_token):
                 if extract_progress.track is not None:
@@ -193,19 +206,27 @@ class PlaylistDownloadService:
                     if self._cache is not None:
                         self._cache.add(extract_progress.track)
                 playlist_info = extract_progress.playlist_info
+                playlist_total = extract_progress.playlist_total
+                # The limit and UGC opt-out are intentional filters.
+                expected_count = extract_progress.total - (
+                    extract_progress.skipped_by_reason.get(SkipReason.UGC, 0)
+                )
                 yield progress
 
             # Early exit if no tracks found
-            if not extracted_tracks or not playlist_info:
+            if not playlist_info:
                 logger.warning("No tracks extracted, nothing to download")
                 self._last_result = None
                 return
 
             # Phase 2: Download tracks to disk
             download_results: list[DownloadResult] = []
+            if extracted_tracks and before_library_write:
+                self._check_cancellation(cancel_token)
+                before_library_write()
 
             for progress, result in self._download_phase(
-                extracted_tracks, cancel_token
+                extracted_tracks, cancel_token, retry_ids
             ):
                 download_results.append(result)
                 yield progress
@@ -213,27 +234,35 @@ class PlaylistDownloadService:
             # Log download statistics
             self._log_download_stats(download_results)
 
-            # Phase 3: Generate playlist artifacts
+            # A scanner may import the playlist as soon as the M3U appears.
+            normalized: set[Path] = set()
+            if self._config.apply_replaygain:
+                normalized = yield from self._normalize_phase(
+                    playlist_info,
+                    download_results,
+                    expected_count=playlist_total,
+                    cancel_token=cancel_token,
+                )
+
+            # Phase 4: Publish playlist artifacts
             artifacts = ArtifactPaths()
 
             for progress, phase_artifacts in self._compose_phase(
-                playlist_info, download_results, cancel_token
+                playlist_info,
+                download_results,
+                cancel_token,
+                partial=len(download_results) < expected_count,
             ):
                 artifacts = phase_artifacts
                 yield progress
 
-            # Phase 4: Apply ReplayGain tags (optional)
-            if self._config.apply_replaygain:
-                yield from self._normalize_phase(
-                    playlist_info,
-                    download_results,
-                    expected_count=len(extracted_tracks),
-                    cancel_token=cancel_token,
-                )
+            if not extracted_tracks and not artifacts.preserved:
+                logger.warning("No tracks extracted, nothing to download")
+                return
 
             # Store complete result for retrieval via get_result()
             self._last_result = self._build_final_result(
-                playlist_info, download_results, artifacts
+                playlist_info, download_results, artifacts, normalized
             )
 
             self._log_failed_downloads(download_results)
@@ -245,6 +274,8 @@ class PlaylistDownloadService:
         self,
         url: str,
         cancel_token: CancelToken | None = None,
+        *,
+        retry_ids: list[str] | None = None,
     ) -> PlaylistDownloadResult:
         """Execute complete playlist download and return final result.
 
@@ -278,7 +309,7 @@ class PlaylistDownloadService:
             >>> print(f"M3U saved to: {result.m3u_path}")
         """
         # Consume iterator
-        for _ in self.download_playlist(url, cancel_token):
+        for _ in self.download_playlist(url, cancel_token, retry_ids=retry_ids):
             pass
 
         if self._last_result is None:
@@ -369,6 +400,7 @@ class PlaylistDownloadService:
         self,
         tracks: list[TrackMetadata],
         cancel_token: CancelToken | None,
+        retry_ids: list[str] | None,
     ) -> Iterator[tuple[PlaylistProgress, DownloadResult]]:
         """Execute track download phase with progress updates.
 
@@ -391,7 +423,14 @@ class PlaylistDownloadService:
             extra={"phase": "downloading", "phase_num": 2},
         )
 
-        for progress in self._downloader.download_tracks(tracks, cancel_token):
+        downloads = (
+            self._downloader.download_tracks(tracks, cancel_token)
+            if retry_ids is None
+            else self._downloader.download_tracks(
+                tracks, cancel_token, retry_ids=set(retry_ids)
+            )
+        )
+        for progress in downloads:
             yield (
                 PlaylistProgress(
                     phase="downloading",
@@ -446,7 +485,7 @@ class PlaylistDownloadService:
             )
 
     # ============================================================================
-    # PHASE 3: COMPOSITION - Generate M3U playlists and save cover art
+    # PHASE 4: COMPOSITION - Generate M3U playlists and save cover art
     # ============================================================================
 
     def _compose_phase(
@@ -454,6 +493,8 @@ class PlaylistDownloadService:
         playlist_info: PlaylistInfo,
         results: list[DownloadResult],
         cancel_token: CancelToken | None,
+        *,
+        partial: bool,
     ) -> Iterator[tuple[PlaylistProgress, ArtifactPaths]]:
         """Execute playlist composition phase with progress updates.
 
@@ -492,7 +533,7 @@ class PlaylistDownloadService:
         else:
             message = "No artifacts to generate"
 
-        logger.info(message, extra={"phase": "composing", "phase_num": 3})
+        logger.info(message, extra={"phase": "composing", "phase_num": 4})
 
         yield (
             PlaylistProgress(
@@ -504,6 +545,7 @@ class PlaylistDownloadService:
             ArtifactPaths(),
         )
 
+        self._check_cancellation(cancel_token)
         artifact_paths = self._composer.compose(
             self._config.download.base_path,
             playlist_info,
@@ -511,6 +553,7 @@ class PlaylistDownloadService:
             generate_m3u=self._config.generate_m3u,
             save_cover=self._config.save_cover,
             skip_album_m3u=self._config.skip_album_m3u,
+            partial=partial,
         )
 
         yield (
@@ -524,7 +567,7 @@ class PlaylistDownloadService:
         )
 
     # ============================================================================
-    # PHASE 4: NORMALIZATION - Apply ReplayGain tags using rsgain
+    # PHASE 3: NORMALIZATION - Apply ReplayGain tags using rsgain
     # ============================================================================
 
     def _normalize_phase(
@@ -534,7 +577,7 @@ class PlaylistDownloadService:
         *,
         expected_count: int,
         cancel_token: CancelToken | None,
-    ) -> Iterator[PlaylistProgress]:
+    ) -> Generator[PlaylistProgress, None, set[Path]]:
         """Execute ReplayGain normalization phase with progress updates.
 
         Applies ReplayGain/R128 tags to successfully downloaded tracks using
@@ -556,30 +599,47 @@ class PlaylistDownloadService:
         self._check_cancellation(cancel_token)
 
         # Collect successfully downloaded files
+        root = self._config.download.base_path.resolve()
         downloaded_files = [
             r.output_path
             for r in results
-            if r.status == DownloadStatus.SUCCESS and r.output_path
+            if r.status == DownloadStatus.SUCCESS
+            and r.output_path
+            and is_library_track(r.output_path, root)
         ]
 
         if not downloaded_files:
             logger.debug("No files to normalize")
-            return
+            return set()
 
-        # Determine if this is a complete album (use album mode)
-        success_count = sum(1 for r in results if r.status == DownloadStatus.SUCCESS)
+        # A resumed album can include verified tracks from an earlier run.
+        # Never rewrite unrelated files just because their names collided.
+        album_files = [
+            r.output_path
+            for r in results
+            if r.output_path
+            and is_library_track(r.output_path, root)
+            and r.output_path.is_file()
+            and (
+                r.status == DownloadStatus.SUCCESS
+                or (r.status == DownloadStatus.SKIPPED and r.verified)
+            )
+        ]
         is_complete_album = (
             playlist_info.kind == ContentKind.ALBUM
-            and self._config.max_items is None
-            and success_count == expected_count
+            and not playlist_info.unavailable_tracks
+            and len(set(album_files)) == len(results) == expected_count
+            and all(r.track.total_tracks in (None, expected_count) for r in results)
         )
+        if is_complete_album:
+            downloaded_files = album_files
 
         mode_desc = "album + track gain" if is_complete_album else "track gain only"
         logger.info(
             "Applying ReplayGain (%s) to %d file(s)",
             mode_desc,
             len(downloaded_files),
-            extra={"phase": "normalizing", "phase_num": 4},
+            extra={"phase": "normalizing", "phase_num": 3},
         )
 
         yield PlaylistProgress(
@@ -589,6 +649,7 @@ class PlaylistDownloadService:
             message=f"Applying ReplayGain ({mode_desc})...",
         )
 
+        self._check_cancellation(cancel_token)
         success = self._replaygain.apply_replaygain(
             downloaded_files,
             self._config.download.codec,
@@ -602,6 +663,7 @@ class PlaylistDownloadService:
                 total=1,
                 message="ReplayGain applied",
             )
+            return set(downloaded_files)
         else:
             # Non-fatal: warn but continue
             yield PlaylistProgress(
@@ -610,6 +672,7 @@ class PlaylistDownloadService:
                 total=1,
                 message="ReplayGain skipped (rsgain unavailable or failed)",
             )
+            return set()
 
     # ============================================================================
     # RESULT CONSTRUCTION - Build final result object
@@ -620,6 +683,7 @@ class PlaylistDownloadService:
         playlist_info: PlaylistInfo,
         results: list[DownloadResult],
         artifacts: ArtifactPaths,
+        normalized: set[Path],
     ) -> PlaylistDownloadResult:
         """Construct final result object with all download outcomes.
 
@@ -631,9 +695,44 @@ class PlaylistDownloadService:
         Returns:
             Complete playlist download result.
         """
+        root = self._config.download.base_path
+        title, entries = published_playlist(root, artifacts.m3u)
+        changed = set(artifacts.changed) | normalized
+        for result in results:
+            if result.output_path and (
+                result.status == DownloadStatus.SUCCESS
+                or result.lyrics_written
+                or result.covers_written
+            ):
+                changed.add(result.output_path)
+        directories = {
+            path.parent.relative_to(root).as_posix()
+            for path in changed
+            if path.is_relative_to(root)
+        }
+        changes = LibraryChanges(
+            audio=sum(r.status == DownloadStatus.SUCCESS for r in results),
+            playlists=sum(p.suffix in {".m3u", ".nsp"} for p in artifacts.changed),
+            covers=sum(p.suffix == ".jpg" for p in artifacts.changed)
+            + sum(r.covers_written for r in results),
+            lyrics=sum(r.lyrics_written for r in results),
+            metadata=len(normalized),
+        )
         return PlaylistDownloadResult(
             playlist_info=playlist_info,
             download_results=results,
             m3u_path=artifacts.m3u,
             cover_path=artifacts.cover,
+            library_changes=changes,
+            changed_directories=sorted(directories),
+            playlist_preserved=artifacts.preserved,
+            partial=artifacts.partial
+            or any(
+                r.status == DownloadStatus.FAILED or not r.output_path for r in results
+            ),
+            retryable_ids=list(
+                dict.fromkeys(r.track.video_id for r in results if r.retryable)
+            ),
+            playlist_name=title,
+            playlist_tracks=entries,
         )

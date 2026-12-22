@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-// The client reads the base path of the page when it is loaded
-globalThis.document ??= { baseURI: "http://localhost/" } as Document;
-const { isLoginRequired } = await import("./client");
+import { isLoginRequired } from "./test-client";
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

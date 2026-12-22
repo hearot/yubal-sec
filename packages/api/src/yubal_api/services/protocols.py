@@ -5,6 +5,7 @@ from typing import Protocol
 from uuid import UUID
 
 from yubal import AudioCodec, PhaseStats
+from yubal.models.results import PlaylistDownloadResult
 
 from yubal_api.db.subscription import Subscription, SubscriptionFields, SubscriptionType
 from yubal_api.domain.enums import JobSource, JobStatus
@@ -43,6 +44,8 @@ class JobExecutionStore(Protocol):
         progress: float | None = None,
         content_info: ContentInfo | None = None,
         download_stats: PhaseStats | None = None,
+        files: PlaylistDownloadResult | None = None,
+        import_pending: bool = False,
         started_at: datetime | None = None,
     ) -> Job | None:
         """Update job status atomically."""

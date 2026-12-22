@@ -24,7 +24,7 @@ from yubal import (
     create_playlist_downloader,
 )
 from yubal.models.enums import ContentKind
-from yubal.models.results import get_audio_bitrate
+from yubal.models.results import PlaylistDownloadResult, get_audio_bitrate
 from yubal.models.track import PlaylistInfo
 from yubal.services.playlist_download_service import PlaylistDownloadService
 
@@ -59,12 +59,12 @@ class PhaseRange:
         return self.start + ratio * (self.end - self.start)
 
 
-# Extraction: 0-10%, Download: 10-85%, Compose: 85-90%, Normalize: 90-100%
+# Extraction: 0-10%, Download: 10-85%, Normalize: 85-95%, Compose: 95-100%
 PHASE_RANGES: dict[str, PhaseRange] = {
     "extracting": PhaseRange(0.0, 10.0),
     "downloading": PhaseRange(10.0, 85.0),
-    "composing": PhaseRange(85.0, 90.0),
-    "normalizing": PhaseRange(90.0, 100.0),
+    "normalizing": PhaseRange(85.0, 95.0),
+    "composing": PhaseRange(95.0, 100.0),
 }
 
 PHASE_TO_STEP: dict[str, ProgressStep] = {
@@ -113,6 +113,7 @@ class SyncResult:
     download_stats: PhaseStats | None = None
     destination: str | None = None
     error: str | None = None
+    files: PlaylistDownloadResult | None = None
 
 
 # -----------------------------------------------------------------------------
@@ -277,6 +278,12 @@ class SyncService:
     download_ugc: bool = False
     cache_path: Path | None = None
     audio_quality: int = 0
+    playlists_dir: str = "_Playlists"
+    smart_playlists: list[str] | None = None
+    word_synced_lyrics: bool = False
+    index_path: Path | None = None
+    retry_ids: list[str] | None = None
+    before_library_write: Callable[[], None] | None = None
     _codec: AudioCodec = field(init=False)
 
     def __post_init__(self) -> None:
@@ -321,6 +328,12 @@ class SyncService:
             download_ugc=self.download_ugc,
             cache_path=self.cache_path,
             audio_quality=self.audio_quality,
+            playlists_dir=self.playlists_dir,
+            smart_playlists=self.smart_playlists,
+            word_synced_lyrics=self.word_synced_lyrics,
+            index_path=self.index_path,
+            retry_ids=self.retry_ids,
+            before_library_write=self.before_library_write,
         )
         return workflow.execute()
 
@@ -354,6 +367,13 @@ class _SyncWorkflow:
     cache_path: Path | None
     audio_quality: int
 
+    playlists_dir: str
+    smart_playlists: list[str] | None
+    word_synced_lyrics: bool
+    index_path: Path | None
+    retry_ids: list[str] | None
+    before_library_write: Callable[[], None] | None
+
     # Workflow state
     content_info: ContentInfo | None = field(default=None, init=False)
     playlist_info: PlaylistInfo | None = field(default=None, init=False)
@@ -386,7 +406,12 @@ class _SyncWorkflow:
 
         self._emit(ProgressStep.FETCHING_INFO, "Starting...", 0.0)
 
-        for progress in downloader.download_playlist(self.url, self.cancel_token):
+        for progress in downloader.download_playlist(
+            self.url,
+            self.cancel_token,
+            retry_ids=self.retry_ids,
+            before_library_write=self.before_library_write,
+        ):
             self._handle_progress(progress)
 
         return self._build_result(downloader)
@@ -403,8 +428,12 @@ class _SyncWorkflow:
                 ytmusic_lyrics_fallback=self.ytmusic_lyrics_fallback,
                 ascii_filenames=self.ascii_filenames,
                 download_ugc=self.download_ugc,
+                word_synced_lyrics=self.word_synced_lyrics,
+                index_path=self.index_path,
             ),
             generate_m3u=True,
+            playlists_dir=self.playlists_dir,
+            smart_playlists=self.smart_playlists,
             save_cover=True,
             max_items=self.max_items,
             apply_replaygain=self.apply_replaygain,
@@ -425,7 +454,7 @@ class _SyncWorkflow:
             self._handle_extraction(progress, step, percent)
         elif progress.phase == "downloading":
             self._handle_download(progress, step, percent)
-        elif progress.phase == "composing":
+        elif progress.phase in {"composing", "normalizing"}:
             self._emit(
                 step, progress.message or "Generating playlist files...", percent
             )
@@ -571,6 +600,7 @@ class _SyncWorkflow:
             success=True,
             content_info=self.content_info,
             download_stats=result.download_stats,
+            files=result,
             destination=destination,
         )
 

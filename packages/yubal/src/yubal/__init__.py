@@ -56,6 +56,7 @@ from yubal.models.enums import (
 from yubal.models.progress import DownloadProgress, ExtractProgress, PlaylistProgress
 from yubal.models.results import (
     DownloadResult,
+    LibraryChanges,
     PhaseStats,
     PlaylistDownloadResult,
 )
@@ -206,6 +207,7 @@ __all__ = [
     "DownloadResult",
     "DownloadStatus",
     "ExtractProgress",
+    "LibraryChanges",
     "MatchResult",
     "MetadataExtractorService",
     "PhaseStats",
