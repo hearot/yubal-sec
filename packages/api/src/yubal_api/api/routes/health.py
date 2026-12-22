@@ -15,11 +15,12 @@ async def health_check() -> HealthResponse:
 @router.get(
     "/sec",
     tags=["health"],
-    summary="Tell whether this is yubal-sec",
+    summary="Identify yubal-sec and discover supported features",
     description=(
-        'Answers `{"ok": true}` on yubal-sec, with or without a login. '
-        "The yubal it is a fork of has no such endpoint: clients that work "
-        "with both ask here to know whether API keys exist at all."
+        "Returns `ok`, `name`, the upstream package `version` and `features` "
+        "without a login. Clients should use the feature list to detect support "
+        "across fork revisions. Check `GET /api/library/status` to see whether "
+        "library import is enabled."
     ),
 )
 async def is_sec() -> SecResponse:

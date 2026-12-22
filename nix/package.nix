@@ -212,8 +212,8 @@ let
     ];
 
     env = {
-      # The packages keep the version of yubal, the interface says yubal-sec
-      VITE_VERSION = "v${version}-sec";
+      # Use the same fork revision as a source build without Git.
+      VITE_VERSION = (lib.importJSON ../web/package.json).yubalSecTag;
       VITE_COMMIT_SHA = rev;
       VITE_IS_RELEASE = "false";
     };

@@ -29,8 +29,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Tell whether this is yubal-sec
-         * @description Answers `{"ok": true}` on yubal-sec, with or without a login. The yubal it is a fork of has no such endpoint: clients that work with both ask here to know whether API keys exist at all.
+         * Identify yubal-sec and discover supported features
+         * @description Returns `ok`, `name`, the upstream package `version` and `features` without a login. Clients should use the feature list to detect support across fork revisions. Check `GET /api/library/status` to see whether library import is enabled.
          */
         get: operations["is_sec_api_sec_get"];
         put?: never;
@@ -308,7 +308,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Status */
+        /**
+         * Status
+         * @description Check whether library import is enabled and whether changes are pending.
+         */
         get: operations["status_api_library_status_get"];
         put?: never;
         post?: never;
@@ -325,7 +328,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stats */
+        /**
+         * Stats
+         * @description Return the last known counts from the index without scanning the disk.
+         */
         get: operations["stats_api_library_stats_get"];
         put?: never;
         post?: never;
@@ -342,7 +348,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Suggestions */
+        /**
+         * Suggestions
+         * @description Suggest up to ten similar titles by the same artist for manual review.
+         */
         get: operations["suggestions_api_library_suggestions_get"];
         put?: never;
         post?: never;
@@ -361,7 +370,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rescan */
+        /**
+         * Rescan
+         * @description Queue an incremental scan. Returns 409 when library import is disabled.
+         */
         post: operations["rescan_api_library_rescan_post"];
         delete?: never;
         options?: never;
@@ -376,7 +388,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Pending */
+        /**
+         * Pending
+         * @description Read the next batch with the import key. Wait for `idle` before scanning.
+         */
         get: operations["pending_api_library_pending_get"];
         put?: never;
         post?: never;
@@ -395,7 +410,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Report */
+        /**
+         * Report
+         * @description Report a scan with the import key, using the revision returned by `pending`.
+         */
         post: operations["report_api_library_report_post"];
         delete?: never;
         options?: never;

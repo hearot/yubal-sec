@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { version, yubalSecTag } from "../../package.json";
 import { isNewerRelease, isReleaseTag } from "./version";
+
+test("the source release tag matches the upstream package version", () => {
+  expect(isReleaseTag(yubalSecTag)).toBe(true);
+  expect(yubalSecTag.startsWith(`v${version}-sec`)).toBe(true);
+});
 
 describe("isReleaseTag", () => {
   test("accepts the tags of yubal-sec", () => {

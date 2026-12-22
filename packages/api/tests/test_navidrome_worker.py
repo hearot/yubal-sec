@@ -3,6 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -128,8 +129,13 @@ async def test_one_selective_scan_for_a_batch(
 
 
 async def test_settle_after_queue_drains_and_each_new_revision(
-    settings: Settings, servers: Servers
+    settings: Settings, servers: Servers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Keep asyncio's clock running while we advance the worker's clock.
+    now = 34.1
+    monkeypatch.setattr(
+        "yubal_api.navidrome.worker.time", SimpleNamespace(monotonic=lambda: now)
+    )
     settings.navidrome_settle_seconds = 30
     async with httpx.AsyncClient(transport=httpx.MockTransport(servers)) as client:
         worker = Worker(settings, client)
@@ -138,11 +144,19 @@ async def test_settle_after_queue_drains_and_each_new_revision(
         servers.pending.update(pending=True, idle=False)
         await worker.sync_once()
         servers.pending["idle"] = True
-        assert await worker.sync_once() == 30
+        assert await worker.sync_once() == pytest.approx(30)
+        now += 20
+        assert await worker.sync_once() == pytest.approx(10)
         servers.pending["revision"] += 1
-        assert await worker.sync_once() == 30
+        assert await worker.sync_once() == pytest.approx(30)
+        now += 29
+        assert await worker.sync_once() == pytest.approx(1)
         assert servers.scans == []
         assert servers.reports == []
+        now += 1
+        assert await worker.sync_once() == 0
+        assert len(servers.scans) == 1
+        assert servers.reports[-1]["revision"] == 8
 
 
 async def test_busy_scanner_rechecks_idle_queue_before_starting(

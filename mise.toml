@@ -255,12 +255,12 @@ uv version --frozen --package yubal "${usage_version?}"
 uv version --frozen --package yubal-api "${usage_version?}"
 uv version --frozen "${usage_version?}"
 
-(cd web && npm pkg set "version=${usage_version?}")
+(cd web && npm pkg set "version=${usage_version?}" "yubalSecTag=$tag")
 
 mise run sync
 
 git add pyproject.toml packages/*/pyproject.toml uv.lock web/package.json web/bun.lock
-git diff --cached --quiet || git commit -m "chore: bump version to ${usage_version?}"
+git diff --cached --quiet || git commit -m "chore: bump version to $tag"
 git tag --message "Release $tag" "$tag"
 '''
 

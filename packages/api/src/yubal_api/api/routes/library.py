@@ -26,6 +26,7 @@ def _journal(services: ServicesDep) -> LibraryJournal:
 
 @router.get("/status")
 def status(services: ServicesDep) -> LibraryStatus:
+    """Check whether library import is enabled and whether changes are pending."""
     if not services.library:
         return LibraryStatus(enabled=False)
     return services.library.status()
@@ -33,6 +34,7 @@ def status(services: ServicesDep) -> LibraryStatus:
 
 @router.get("/stats")
 def stats(settings: SettingsDep) -> dict[str, int]:
+    """Return the last known counts from the index without scanning the disk."""
     return LibraryIndex(settings.library_index_path, settings.data).stats()
 
 
@@ -42,6 +44,7 @@ def suggestions(
     artist: str = Query(min_length=1, max_length=256),
     title: str = Query(min_length=1, max_length=256),
 ) -> list[dict[str, str]]:
+    """Suggest up to ten similar titles by the same artist for manual review."""
     return LibraryIndex(settings.library_index_path, settings.data).suggestions(
         artist, title
     )
@@ -49,12 +52,14 @@ def suggestions(
 
 @router.post("/rescan", status_code=202)
 def rescan(services: ServicesDep) -> LibraryStatus:
+    """Queue an incremental scan. Returns 409 when library import is disabled."""
     _journal(services).enqueue(ScanItem(id=""))
     return status(services)
 
 
 @router.get("/pending")
 def pending(services: ServicesDep, principal: PrincipalDep) -> ScanBatch:
+    """Read the next batch with the import key. Wait for `idle` before scanning."""
     if principal.role != "import":
         raise HTTPException(403, "Requires an import key")
     journal = _journal(services)
@@ -77,6 +82,7 @@ def pending(services: ServicesDep, principal: PrincipalDep) -> ScanBatch:
 async def report(
     data: ScanReport, services: ServicesDep, principal: PrincipalDep
 ) -> LibraryStatus:
+    """Report a scan with the import key, using the revision returned by `pending`."""
     if principal.role != "import":
         raise HTTPException(403, "Requires an import key")
     try:

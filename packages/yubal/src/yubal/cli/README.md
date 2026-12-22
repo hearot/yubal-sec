@@ -2,7 +2,7 @@
 
 Command-line interface for extracting metadata and downloading tracks from YouTube Music.
 
-> **Note:** The CLI covers core workflows (metadata inspection, downloading, tag inspection). For playlist sync and job management, use the web UI.
+> The CLI downloads directly into the directory you choose. Use the web UI for scheduled sync, the library index and [automatic Navidrome scans](../../../../../docs/navidrome-worker.md). A standalone CLI download does not enqueue a scan.
 
 ## Installation
 
@@ -65,22 +65,23 @@ Download tracks from a YouTube Music URL (single track, album, or playlist).
 
 ```sh
 yubal download "https://music.youtube.com/playlist?list=OLAK5uy_xxx" ~/Music
-yubal download "https://music.youtube.com/watch?v=VIDEO_ID" ~/Music --codec flac
+yubal download "https://music.youtube.com/watch?v=VIDEO_ID" ~/Music --codec m4a
 ```
 
 | Option | Description |
 | --- | --- |
-| `--codec` | Audio codec: `opus` (default), `flac`, `m4a`, `mp3` |
+| `--codec` | Audio codec: `opus` (default), `m4a`, `mp3` |
 | `--quality` | Audio quality, 0 (best) to 10 (worst). Lossy codecs only |
 | `--max-items` | Maximum number of tracks to download |
 | `--cookies PATH` | Path to cookies.txt for authentication |
 | `--no-m3u` | Disable M3U playlist file generation |
 | `--no-cover` | Disable cover image saving |
 | `--no-replaygain` | Disable ReplayGain tagging |
+| `--ascii-filenames` | Transliterate filenames to ASCII |
 
-ReplayGain applies track gain to downloaded files. Album gain is only calculated
-for complete album downloads; playlists and partial album downloads use track
-gain only.
+ReplayGain applies track gain to downloaded files. A complete album download
+also gets album gain. Previously verified tracks can contribute when the
+download completes an album. An unchanged download skips normalization.
 
 #### `tags` - Inspect audio file tags
 
@@ -102,3 +103,6 @@ yubal tags ~/Music/Artist/Album/ -r
 ```sh
 yubal version
 ```
+
+This prints the upstream package version, such as `0.11.0`. The web interface
+also shows the yubal-sec revision, such as `v0.11.0-sec.1`.

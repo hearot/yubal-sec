@@ -1,9 +1,9 @@
 import { execSync } from "child_process";
-import { readFileSync } from "fs";
 import { resolve } from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import pkg from "./package.json" with { type: "json" };
 
 function getVersion(): string {
   if (process.env.VITE_VERSION) return process.env.VITE_VERSION;
@@ -14,12 +14,8 @@ function getVersion(): string {
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
-    // No git, as in the builds of Docker Compose: the version of yubal the
-    // source is based on, the way the releases of yubal-sec show it
-    const pkg = JSON.parse(
-      readFileSync(resolve(import.meta.dirname, "package.json"), "utf-8"),
-    ) as { version: string };
-    return `v${pkg.version}-sec`;
+    // Docker Compose builds from a source tree without Git metadata.
+    return pkg.yubalSecTag;
   }
 }
 

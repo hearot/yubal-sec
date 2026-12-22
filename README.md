@@ -4,34 +4,39 @@
 
 <h1>yubal-sec</h1>
 
-**A fork of yubal, the self-hosted YouTube Music downloader, with a login, API keys and Nix.**
+**A fork of yubal, the self-hosted YouTube Music downloader, optimized for Navidrome.**
 
 [![Fork of guillevc/yubal](https://img.shields.io/badge/fork_of-guillevc%2Fyubal-8b7ec8?style=flat-square&logo=github)](https://github.com/guillevc/yubal) [![Nix flake](https://img.shields.io/badge/nix-flake-8b7ec8?style=flat-square&logo=nixos&logoColor=white)](#%EF%B8%8F-nix) [![License: MIT](https://img.shields.io/badge/license-MIT-8b7ec8?style=flat-square)](./LICENSE)
 
-[Differences](#-differences-from-yubal) · [Quick start](#-quick-start) · [Authentication](#-authentication) · [Configuration](#%EF%B8%8F-configuration) · [Browser extension](#-browser-extension)
+[Differences](#-differences-from-yubal) · [Quick start](#-quick-start) · [Navidrome](#navidrome) · [Authentication](#-authentication) · [Configuration](#%EF%B8%8F-configuration) · [Browser extension](#-browser-extension)
 
 </div>
 
-Paste a YouTube Music link, get a tagged, organized library: scheduled sync, smart deduplication, media server ready, browser extension included.
+Paste a YouTube Music link to download tagged audio, or subscribe to a playlist to keep it in sync. yubal-sec adds a login, API keys and a NixOS module.
+
+**We recommend [Navidrome](#navidrome)** for streaming your library. With Navidrome, yubal-sec can create smart playlists from your subscriptions, trigger scans after downloads and verify the imported track order. You can also use the audio files and M3U playlists with other players or run yubal-sec without a media server.
 
 > [!NOTE]
 > **This is a fork.** yubal was created by **Guillermo Alfonso Varela Chouciño** ([@guillevc](https://github.com/guillevc)), its original author: the project lives at [guillevc/yubal](https://github.com/guillevc/yubal). yubal-sec is maintained by [@hearot](https://github.com/hearot), follows it closely, and is not affiliated with it.
 
 ## 🔀 Differences from yubal
 
-yubal-sec tracks [guillevc/yubal](https://github.com/guillevc/yubal) and differs from it in this:
+Both projects support scheduled sync, deduplication, M3U playlists, synced lyrics and ReplayGain. Here's how this fork builds on [yubal v0.11.0](https://github.com/guillevc/yubal/tree/v0.11.0).
 
-| | yubal | yubal-sec |
+| | yubal v0.11.0 | yubal-sec |
 | --- | --- | --- |
-| **Access** | Whoever reaches the port can use it | A password for people and API keys for programs; closed until configured ([Authentication](#-authentication)) |
-| **Other websites** | Any page open in your browser can call the API | Only its own pages, browser extensions and programs can |
-| **Install** | A published Docker image | Docker Compose building from this source, or a Nix flake with a NixOS module ([Quick start](#-quick-start)) |
+| **Navidrome** | Navidrome imports files during its own scans | An optional [worker](docs/navidrome-worker.md) requests a scan after each batch of changes, checks imported playlists and can link to verified results |
+| **Smart playlists** | Exports the source playlist as M3U | Can also generate Navidrome rules (`.nsp`) for **Never played**, **Favorites** and **Rediscover** per subscription |
+| **Library** | Skips tracks already at the expected path | Also indexes tracks by source ID and format, and reports library counts and missing files |
+| **Incomplete syncs** | Exports the available tracks | Keeps the previous M3U when available and lets you retry just the recoverable failures |
+| **Metadata** | Track and album tags, covers and `.lrc` lyrics | Adds disc numbers, credits, YouTube IDs, artist portraits and optional word timing (`.yaml`) when available |
+| **Access** | Anyone who can reach the port can use it | [Password and API keys](#-authentication), including separate restricted keys for the bot and scan worker |
+| **Other websites** | Allows all origins by default | Only sites you allow can call the API with a key |
+| **Install** | A published Docker image | [Docker Compose or a Nix flake with a NixOS module](#-quick-start) |
 | **Compose defaults** | Port published on every network | Port on `127.0.0.1` only, capabilities dropped |
 | **Browser extension** | Published on Firefox Add-ons | Published in the releases of this repository, signed by Mozilla for Firefox, with an optional API key ([Browser extension](#-browser-extension)) |
-| **Clients** | — | `GET /api/sec` answers `{"ok": true}`, so that programs can tell the two apart |
-| **Versions** | `v0.11.0` | `v0.11.0-sec` for the release based on yubal 0.11.0, `v0.11.0-sec.1` and on for the ones of yubal-sec alone; its packages keep the version of yubal, `0.11.0` |
-
-Besides those:
+| **Clients** | Standard yubal API | `GET /api/sec` identifies the fork and lists supported [API features](#library-and-job-api) |
+| **Versions** | `v0.11.0` | `v0.11.0-sec`, then `v0.11.0-sec.1` and so on for updates to the fork. Packages keep version `0.11.0`. |
 
 - **Hardening** — the cookies file is written atomically and readable by its owner only, uploads are size-limited and checked to really be a cookies file, only real YouTube links are accepted, and no artist or album name (`..`, for instance) can make a file land outside the library
 - **Sturdier downloads** — one odd track (no artist, no duration, a lyrics server answering garbage) no longer fails the whole job, an album with an unavailable track keeps its track numbers and year, and a download cancelled halfway leaves no untagged file behind
@@ -45,7 +50,7 @@ Bugs of yubal itself are best reported to the [original project](https://github.
 
 Downloading music is easy. _Organizing_ it is the hard part.
 
-yubal takes a YouTube Music URL and produces a clean, tagged music library:
+yubal-sec organizes music from a YouTube Music URL into a tagged library.
 
 ```
 data/
@@ -87,10 +92,10 @@ When downloading a playlist, each track lives in its album folder; the M3U file 
 - **Scheduled sync** — Subscribe to playlists; new tracks appear in your library automatically
 - **Smart deduplication** — Same track across 10 playlists? Stored once, referenced everywhere
 - **Reliable downloads** — Automatic retry on failures, graceful cancellation
-- **Automatic lyrics** — Synced `.lrc` files for karaoke-style playback in supported players
-- **ReplayGain tagging** — Track gain for consistent volume; album gain when downloading complete albums
+- **Automatic lyrics** — Synced `.lrc` files and optional [word timing](docs/navidrome.md#choose-optional-features) in `.yaml` when available
+- **ReplayGain tagging** — Track gain for consistent volume and album gain for complete albums
 - **Format options** — `opus` (best quality/size), mp3, or m4a — direct download when available, transcoded otherwise
-- **Media server ready** — Tested with [Navidrome, Jellyfin, and Gonic](#-media-server-integration)
+- **[Navidrome integration](#navidrome)** — Smart playlists, automatic scans and verified playlist links. See [other media servers](#-media-server-integration) for file compatibility.
 - **[CLI](packages/yubal/src/yubal/cli/README.md)** — Download and inspect metadata from the terminal
 
 ## 🧩 Browser Extension
@@ -106,14 +111,14 @@ Then open the extension, set the URL of your server and, if it has a login, an [
 
 ## 🚀 Quick Start
 
-yubal-sec runs with [Docker Compose](#-docker-compose) or with [Nix](#%EF%B8%8F-nix).
+yubal-sec runs with [Docker Compose](#-docker-compose) or with [Nix](#%EF%B8%8F-nix). If you already have a library, follow the [upgrade guide](docs/navidrome.md#upgrade-an-existing-library) before starting the new version.
 
 > [!IMPORTANT]
 > **Set a password first.** This fork asks for a login, and until a password is set it lets nobody in: the web interface tells you what is missing. See [Authentication](#-authentication) for API keys, and for how to turn the login off.
 
 ### 🐳 Docker Compose
 
-This fork does not publish an image: the [compose.yaml](compose.yaml) in this repository builds it from the source.
+The [compose.yaml](compose.yaml) in this repository builds yubal-sec from your checkout.
 
 ```bash
 git clone https://github.com/hearot/yubal-sec.git
@@ -255,6 +260,8 @@ It is **closed until configured**: without a password, and without a key, every 
 | `YUBAL_AUTH_PASSWORD_FILE` | A file holding it instead, for Docker or systemd secrets                |
 | `YUBAL_API_KEY`            | An API key chosen by you: 32 characters or more, no spaces              |
 | `YUBAL_API_KEY_FILE`       | A file with such keys, one per line                                     |
+| `YUBAL_BOT_KEY_FILE`       | A separate file with one [restricted bot key](#api-keys)                |
+| `YUBAL_IMPORT_KEY_FILE`    | A separate file with one [scan worker key](docs/navidrome-worker.md)    |
 | `YUBAL_AUTH`               | `off` to run [without a login](#without-a-login) (default: `on`)        |
 | `YUBAL_CORS_ORIGINS`       | Other websites allowed to call the API with a key (default: none)       |
 | `YUBAL_ALLOWED_HOSTS`      | Host names yubal answers to, besides `localhost` (default: any)         |
@@ -275,11 +282,11 @@ Navidrome player key belongs only to that worker. Keep both restricted keys
 out of the ordinary API key list. Existing unrestricted keys continue to work
 for normal client endpoints. Only a password session can manage keys.
 
-Create one for each program in the web interface, under **API keys** (the key icon): it is shown once, and only its fingerprint is kept. Or from a terminal:
+For programs that need an unrestricted key, create one per program under **API keys** (the key icon). The web interface shows the key once and stores only its fingerprint. You can also use the terminal.
 
 ```bash
-docker compose exec yubal yubal-api keys create "telegram bot"   # Docker Compose
-sudo yubal-api keys create "telegram bot"                        # NixOS
+docker compose exec yubal yubal-api keys create "browser extension"   # Docker Compose
+sudo yubal-api keys create "browser extension"                        # NixOS
 yubal-api keys list
 yubal-api keys revoke <id or prefix>
 ```
@@ -291,7 +298,7 @@ curl -H "Authorization: Bearer yubal_…" http://localhost:8000/api/jobs
 curl -H "X-API-Key: yubal_…" http://localhost:8000/api/jobs
 ```
 
-`X-API-Key` is there for servers behind a reverse proxy that takes `Authorization` for itself. A key can do everything the web interface does, except managing keys: that takes the password. `GET /api/health` needs no key, `GET /api/sec` tells a client that this is yubal-sec, and `GET /api/auth/status` whether a key is needed and whether the one it sent is good. The API reference is at `/docs`, once logged in.
+`X-API-Key` is useful behind a reverse proxy that takes `Authorization` for itself. `GET /api/health` needs no key, `GET /api/sec` identifies yubal-sec, and `GET /api/auth/status` tells a client whether a key is needed and whether the one it sent is valid. The API reference is at `/docs` once logged in.
 
 ### Without a login
 
@@ -347,7 +354,7 @@ With or without a login, yubal answers to requests made by **its own pages**, by
 
 ## 🔌 Media Server Integration
 
-Tested with Navidrome, Jellyfin, and Gonic. Artists link correctly, even on tracks with multiple artists.
+The local library index, selective retries, artwork and audio tags work independently of the media server. The table covers multi-artist linking and standard M3U playlists.
 
 | Server        | Artist linking                                                | Playlists |
 | ------------- | ------------------------------------------------------------- | :-------: |
@@ -357,32 +364,20 @@ Tested with Navidrome, Jellyfin, and Gonic. Artists link correctly, even on trac
 
 ✅ Supported · ⚙️ Requires configuration · ❌ Not supported
 
-> [!TIP]
-> **Recommended stack:** yubal + [Navidrome](https://www.navidrome.org/) gives you a self-hosted music streaming setup. Add a client like [Symfonium](https://symfonium.app/) (Android), [Amperfy](https://github.com/BLeeEZ/amperfy) or [Arpeggi](https://github.com/argie-w/Arpeggi-App) (iOS), or [Supersonic](https://github.com/dweymouth/supersonic) (desktop) to listen anywhere.
-
-<details>
-<summary>Detailed setup guides</summary>
-
-### Library and job API
-
-Authenticated clients can read `GET /api/library/stats` and `GET /api/library/status`.
-Counts reflect files observed by Yubal, including their last known availability.
-The index is local to the config directory. It never crawls the entire library.
-`GET /api/library/suggestions?artist=...&title=...` returns review candidates only.
-`POST /api/library/rescan` queues an incremental scan when the worker is enabled.
-
-Discover extensions through `GET /api/sec` and its `features` array. The queue
-keeps the existing terminal statuses. A completed job can have `outcome=partial`,
-`playlist_preserved=true`, and `retryable_tracks` greater than zero. Retry it
-with `POST /api/jobs/{job_id}/retry` before clearing the queue. The original
-playlist is fetched again and only the failed IDs are eligible for download.
-Each job reports `library_changes` separately from download counts. A zero audio
-count can still mean updated playlists or lyrics. Import requests survive API
-restarts and clearing jobs. Job history and retry selections are in memory.
-
 ### Navidrome
 
-Start with the [library guide](docs/navidrome.md) for smart playlists, word timing, ReplayGain and verification. Navidrome can watch the music folder directly. The optional [scan worker](docs/navidrome-worker.md) handles delayed imports, selective scans and playlist verification. Use one scan trigger per library to avoid redundant work.
+> [!TIP]
+> **Recommended stack** — **yubal-sec + [Navidrome](https://www.navidrome.org/)**
+>
+> Listen in Navidrome's web interface or use [Symfonium](https://symfonium.app/) on Android, [Amperfy](https://github.com/BLeeEZ/amperfy) or [Arpeggi](https://github.com/argie-w/Arpeggi-App) on iOS, or [Supersonic](https://github.com/dweymouth/supersonic) on desktop.
+
+Give Navidrome read access to the whole music directory, including `_Playlists`, and enable playlist import. Navidrome can watch the folder directly without shared credentials. You can enable either of these Navidrome-specific features independently.
+
+- **Smart playlists** — In **Subscriptions**, choose presets and sync again. Navidrome applies the generated rules to the source playlist using the playlist owner's favorites and listening history. **Rediscover**, for example, brings back tracks last played more than 90 days ago. See the [library guide](docs/navidrome.md) for setup, word timing and ReplayGain.
+- **Automatic scans and verification** — The [scan worker](docs/navidrome-worker.md) waits for downloads to settle, then asks Navidrome to scan the changed folders. Use one scan trigger per library. With **Report Real Path** enabled on the dedicated player and the library root configured, the worker can verify the title, track count and order, including repeated tracks. Set `NAVIDROME_PUBLIC_URL` to get direct links to verified playlists.
+
+<details>
+<summary>Playlist visibility in Navidrome</summary>
 
 Imported playlists follow the visibility policy of the server. To share them with all users, set
 
@@ -391,6 +386,11 @@ ND_DEFAULTPLAYLISTPUBLICVISIBILITY=true
 ```
 
 See [Navidrome docs](https://www.navidrome.org/docs/usage/configuration/options/).
+
+</details>
+
+<details>
+<summary>Jellyfin and Gonic setup</summary>
 
 ### Jellyfin
 
@@ -412,6 +412,23 @@ GONIC_MULTI_VALUE_ALBUM_ARTIST=multi
 M3U playlists are not supported ([pending PR](https://github.com/sentriz/gonic/pull/537)).
 
 </details>
+
+### Library and job API
+
+Authenticated clients can read `GET /api/library/stats` and `GET /api/library/status`.
+Counts reflect files observed by yubal-sec, including their last known availability.
+The index is local to the config directory. It never crawls the entire library.
+`GET /api/library/suggestions?artist=...&title=...` returns review candidates only.
+`POST /api/library/rescan` queues an incremental scan when the worker is enabled.
+
+Discover extensions through `GET /api/sec` and its `features` array. The queue
+keeps the existing terminal statuses. A completed job can have `outcome=partial`,
+`playlist_preserved=true`, and `retryable_tracks` greater than zero. Retry it
+with `POST /api/jobs/{job_id}/retry` before clearing the queue. The original
+playlist is fetched again and only the failed IDs are eligible for download.
+Each job reports `library_changes` separately from download counts. A zero audio
+count can still mean updated playlists or lyrics. Import requests survive API
+restarts and clearing jobs. Job history and retry selections are in memory.
 
 ## 🍪 Cookies (Optional)
 
