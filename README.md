@@ -105,7 +105,7 @@ Download tracks and subscribe to playlists directly from YouTube and YouTube Mus
 The extension of yubal-sec is not in any store: it is published in the [releases of this repository](https://github.com/hearot/yubal-sec/releases?q=Extension), those named "Extension".
 
 - **Firefox** — open [`yubal-sec-extension-0.1.0-firefox.xpi`](https://github.com/hearot/yubal-sec/releases/download/ext-v0.1.0/yubal-sec-extension-0.1.0-firefox.xpi) with Firefox and accept the installation. The file is signed by Mozilla for self-distribution, so it stays installed. Firefox does not update it: a new version is a new file from a later release.
-- **Chrome, Edge, Brave…** — download the `-chrome.zip` of the [same release](https://github.com/hearot/yubal-sec/releases/tag/ext-v0.1.0) and extract it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the extracted folder.
+- **Chrome, Edge, Brave** — download and extract [`yubal-sec-extension-0.1.0-chrome.zip`](https://github.com/hearot/yubal-sec/releases/download/ext-v0.1.0/yubal-sec-extension-0.1.0-chrome.zip). Open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the extracted folder.
 
 Then open the extension, set the URL of your server and, if it has a login, an [API key](#api-keys) created for it. More in the extension's [README.md](extension/README.md), which also says how to [build it from source](extension/README.md#build-from-source).
 

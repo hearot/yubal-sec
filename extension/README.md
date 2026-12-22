@@ -30,10 +30,12 @@ To try a build of your own, open `about:debugging#/runtime/this-firefox`, click 
 
 ### Chrome
 
-1. Download the `-chrome.zip` of the [release](https://github.com/hearot/yubal-sec/releases/tag/ext-v0.1.0) and extract it (or extract `.output/yubal-sec-extension-<version>-chrome.zip` of your own build)
-2. Open `chrome://extensions/`
+1. Download and extract [`yubal-sec-extension-0.1.0-chrome.zip`](https://github.com/hearot/yubal-sec/releases/download/ext-v0.1.0/yubal-sec-extension-0.1.0-chrome.zip) or extract `.output/yubal-sec-extension-<version>-chrome.zip` from your own build.
+2. Open `chrome://extensions/` or `edge://extensions/` in Edge.
 3. Enable **Developer mode** (toggle in the top right)
 4. Click **Load unpacked** and select the extracted folder
+
+If the settings have no **API key** field, check the filename. The older `yubal-extension-0.1.0-chrome.zip` on the same release lacks API key support. Disable that copy before loading the yubal-sec build.
 
 See [Chrome's documentation](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) for more details.
 
