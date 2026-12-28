@@ -9,6 +9,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 from yubal.models.enums import MatchResult
 from yubal.models.track import TrackMetadata, UnavailableTrack
@@ -33,9 +34,9 @@ def print_section_header(console: Console, title: str, subtitle: str = "") -> No
         title: Section title (will be uppercased).
         subtitle: Optional subtitle shown after the title.
     """
-    header = f"  {title.upper()}"
+    header = Text(f"  {title.upper()}")
     if subtitle:
-        header += f"  [dim]│[/dim]  {subtitle}"
+        header.append("  │", "dim").append(f"  {subtitle}")
     console.print()
     console.rule(style="dim")
     console.print(header)
@@ -67,14 +68,17 @@ def print_track_card(console: Console, track: TrackMetadata, index: int) -> None
     table.add_column("Field", style="bold cyan", width=12)
     table.add_column("Value", overflow="fold")
 
-    table.add_row("Title", track.title)
-    table.add_row("Artist", track.artist)
-    table.add_row("Album", track.album)
-    table.add_row("Album Artist", track.album_artist)
+    # Titles and names come from YouTube: a "[/b]" in one is text, not markup.
+    # Here and in the commands they are put in a Text, never in a string of
+    # markup: escape() misses a tag that begins in one name and ends in another.
+    table.add_row("Title", Text(track.title))
+    table.add_row("Artist", Text(track.artist))
+    table.add_row("Album", Text(track.album))
+    table.add_row("Album Artist", Text(track.album_artist))
     if track_str:
         table.add_row("Track #", track_str)
     if track.year:
-        table.add_row("Year", track.year)
+        table.add_row("Year", Text(track.year))
     table.add_row("Type", track.video_type)
     if track.omv_video_id:
         table.add_row("OMV ID", track.omv_video_id)
@@ -83,7 +87,7 @@ def print_track_card(console: Console, track: TrackMetadata, index: int) -> None
     if track.match_result == MatchResult.UNOFFICIAL and track.source_video_id:
         table.add_row("Source ID", track.source_video_id)
     if track.cover_url:
-        table.add_row("Cover", track.cover_url)
+        table.add_row("Cover", Text(track.cover_url))
 
     console.print()
     console.print(table)
@@ -104,8 +108,11 @@ def print_unavailable_tracks(
     console.print("[yellow]Unavailable tracks:[/yellow]")
     for ut in unavailable_tracks:
         console.print(
-            f"  [dim]- {ut.title or 'Unknown'} by {ut.artist_display} "
-            f"({ut.reason.label})[/dim]"
+            Text(
+                f"  - {ut.title or 'Unknown'} by {ut.artist_display} "
+                f"({ut.reason.label})",
+                "dim",
+            )
         )
 
 

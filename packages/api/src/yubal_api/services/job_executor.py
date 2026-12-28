@@ -352,8 +352,8 @@ class JobExecutor:
                         )
                 else:
                     error_msg = result.error or "Unknown error"
-                    logger.error("Job %s failed: %s", job_id[:8], error_msg)
                     self._job_store.transition(job_id, JobStatus.FAILED)
+                    logger.error("Job %s failed: %s", job_id[:8], error_msg)
 
         except TimeoutError:
             logger.warning(
@@ -369,8 +369,9 @@ class JobExecutor:
             raise
 
         except Exception as e:
-            logger.exception("Job %s failed with error: %s", job_id[:8], e)
+            # First the state: a job left open keeps the library import waiting.
             self._job_store.transition(job_id, JobStatus.FAILED)
+            logger.exception("Job %s failed with error: %s", job_id[:8], e)
 
         finally:
             if self._library and recording:

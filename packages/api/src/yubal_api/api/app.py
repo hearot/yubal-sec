@@ -80,9 +80,9 @@ def setup_logging() -> None:
     console = Console(force_terminal=True)
     _rich_console = console  # Store for shutdown suppression
 
-    handler = RichHandler(
-        console=console, rich_tracebacks=True, show_path=False, markup=True
-    )
+    # No markup: messages carry titles from YouTube, and one with "[/b]" in it
+    # would make Rich raise out of the logging call itself.
+    handler = RichHandler(console=console, rich_tracebacks=True, show_path=False)
     handler.setFormatter(logging.Formatter("%(name)s - %(message)s", datefmt="[%X]"))
 
     # Configure root logger

@@ -17,7 +17,11 @@ def _truncate_utf8(s: str, max_bytes: int) -> str:
 
 def _limit_path_component(s: str) -> str:
     """Limit a composed path component so extensions cannot exceed FS limits."""
-    return _truncate_utf8(s, MAX_PATH_COMPONENT_BYTES)
+    cut = _truncate_utf8(s, MAX_PATH_COMPONENT_BYTES)
+    # The cut drops trailing white space too: a name that clean_filename() has
+    # accepted can come out of it as "..", the folder above. Nothing else is
+    # changed: the tracks of a library are recognised by their exact path.
+    return "_" if cut in ("", ".", "..") else cut
 
 
 def _limit_path_component_with_suffix(prefix: str, suffix: str) -> str:

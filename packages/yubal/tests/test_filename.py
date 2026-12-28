@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from yubal.utils.filename import (
+    _limit_path_component,
     build_track_path,
     build_unmatched_track_path,
     build_unofficial_track_path,
@@ -415,6 +416,39 @@ class TestBuildTrackPath:
         assert artist
         assert album
         assert track
+
+    @pytest.mark.parametrize("ascii_filenames", [False, True])
+    @pytest.mark.parametrize("start", [".", ".."])
+    @pytest.mark.parametrize("component", ["artist", "album", "title"])
+    def test_the_cut_never_leaves_a_parent_folder(
+        self, component: str, start: str, ascii_filenames: bool
+    ) -> None:
+        """White space dropped by the cut must not turn a name into ".."."""
+        names = {"artist": "Artist", "album": "Album", "title": "Song"}
+        # Within the 255 characters at which the sanitizer cuts by itself
+        names[component] = start + "\u3000" * 250 + "x"
+
+        path = build_track_path(
+            Path("/music"),
+            names["artist"],
+            None,
+            names["album"],
+            None,
+            names["title"],
+            ascii_filenames=ascii_filenames,
+        )
+
+        names[component] = "_"
+        assert path == Path("/music", *names.values())
+
+    def test_the_cut_never_leaves_nothing(self) -> None:
+        """An empty component would vanish from the path."""
+        assert _limit_path_component(" " * 300 + "x") == "_"
+
+    def test_the_cut_keeps_other_dots(self) -> None:
+        """Only a name that means a folder is replaced: paths must not change."""
+        path = build_track_path(Path("/music"), "." * 240 + "x", None, "A", 1, "S")
+        assert path.parts[-3] == "." * 240
 
     # === Optional Parameters (None values) ===
 

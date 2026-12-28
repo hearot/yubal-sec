@@ -7,6 +7,7 @@ from typing import Annotated
 import typer
 from rich.console import Console
 from rich.progress import Progress
+from rich.text import Text
 
 from yubal.cli.commands.meta import print_no_tracks_message
 from yubal.cli.formatting import (
@@ -24,11 +25,11 @@ from yubal.utils.url import is_single_track_url
 
 logger = logging.getLogger("yubal")
 
-# Status icons for display
+# Status icons for display, each with its style
 STATUS_ICON = {
-    DownloadStatus.SUCCESS: "[green]OK[/green]",
-    DownloadStatus.SKIPPED: "[yellow]SKIP[/yellow]",
-    DownloadStatus.FAILED: "[red]FAIL[/red]",
+    DownloadStatus.SUCCESS: ("OK", "green"),
+    DownloadStatus.SKIPPED: ("SKIP", "yellow"),
+    DownloadStatus.FAILED: ("FAIL", "red"),
 }
 
 
@@ -170,13 +171,13 @@ def download_cmd(
                     dp = p.download_progress
                     progress.update(download_task, completed=dp.current, total=dp.total)
                     result = dp.result
-                    status_line = (
+                    status_line = Text.assemble(
                         f"  [{dp.current}/{dp.total}] "
-                        f"{result.track.artist} - {result.track.title}: "
-                        f"{STATUS_ICON[result.status]}"
+                        f"{result.track.artist} - {result.track.title}: ",
+                        STATUS_ICON[result.status],
                     )
                     if result.output_path:
-                        status_line += f" [dim]→ {result.output_path}[/dim]"
+                        status_line.append(f" → {result.output_path}", "dim")
                     console.print(status_line)
 
         # Get final result
@@ -204,7 +205,7 @@ def download_cmd(
             console.print("  [red]Failed:[/red]")
             for r in failed:
                 console.print(
-                    f"    [red]• {r.track.artist} - {r.track.title}: {r.error}[/red]"
+                    Text(f"    • {r.track.artist} - {r.track.title}: {r.error}", "red")
                 )
 
         # Show generated files
@@ -212,15 +213,15 @@ def download_cmd(
             console.print()
             console.print("  [cyan]Output files:[/cyan]")
             if final_result.m3u_path:
-                console.print(f"    • M3U: {final_result.m3u_path}")
+                console.print(Text(f"    • M3U: {final_result.m3u_path}"))
             if final_result.cover_path:
-                console.print(f"    • Cover: {final_result.cover_path}")
+                console.print(Text(f"    • Cover: {final_result.cover_path}"))
 
     except YubalError as e:
         logger.error(str(e))
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(Text(f"Error: {e}", "red"))
         raise typer.Exit(code=1) from e
     except Exception as e:
         logger.exception("Unexpected error")
-        console.print(f"[red]Unexpected error: {e}[/red]")
+        console.print(Text(f"Unexpected error: {e}", "red"))
         raise typer.Exit(code=1) from e

@@ -6,6 +6,7 @@ This module provides shared fixtures organized into:
 - Factory fixtures: Builders for test data
 """
 
+import logging
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
@@ -48,6 +49,25 @@ def mock_settings() -> MagicMock:
     settings.scheduler_cron = "0 0 * * *"
     settings.timezone = ZoneInfo("UTC")
     return settings
+
+
+@pytest.fixture
+def server_logging() -> Generator[None, None, None]:
+    """Log as the running server does: titles go through its console handler."""
+    from yubal_api.api import app
+
+    names = (None, "uvicorn", "uvicorn.error", "uvicorn.access")
+    loggers = [logging.getLogger(name) for name in names]
+    before = [(log.handlers[:], log.level, log.propagate) for log in loggers]
+    console = app._rich_console
+    app.setup_logging()
+    logging.root.setLevel(logging.INFO)
+    yield
+    app._rich_console = console
+    for log, (handlers, level, propagate) in zip(loggers, before, strict=True):
+        log.handlers = handlers
+        log.setLevel(level)
+        log.propagate = propagate
 
 
 # =============================================================================

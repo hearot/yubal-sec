@@ -15,7 +15,9 @@ let
   credentialsDir = "/run/credentials/yubal.service";
 
   # "yubal-api keys create NAME" and the like, against the database of the
-  # service. Run as root, it continues as the user of the service.
+  # service. Run as root, it becomes the user of the service before it opens
+  # anything: that user owns the folder of the database, and could put there a
+  # link to a file of root.
   manage = pkgs.writeShellScriptBin "yubal-api" ''
     export YUBAL_DATA=${lib.escapeShellArg cfg.dataDir}
     export YUBAL_CONFIG=${stateDir}/config
@@ -23,6 +25,13 @@ let
       echo "The server is run by systemd: systemctl status yubal" >&2
       echo "Usage: yubal-api keys {create NAME|list|revoke ID} | logout-all" >&2
       exit 64
+    fi
+    # Not in the folder of the caller, which that user may be unable to enter,
+    # and whose .env would be read.
+    cd /
+    if [ "$(${pkgs.coreutils}/bin/id -u)" -eq 0 ]; then
+      exec ${pkgs.util-linux}/bin/runuser -u ${lib.escapeShellArg cfg.user} \
+        -g ${lib.escapeShellArg cfg.group} -- ${lib.getExe cfg.package} "$@"
     fi
     exec ${lib.getExe cfg.package} "$@"
   '';

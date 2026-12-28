@@ -1,6 +1,7 @@
 """Tests for JobExecutor timeout enforcement."""
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Any
@@ -222,3 +223,58 @@ class TestExecutorCancellation:
         assert runs == []
         assert job.id in store.released
         assert job.id not in executor._cancel_tokens
+
+
+@pytest.mark.enable_socket
+@pytest.mark.usefixtures("server_logging")
+class TestExecutorLogging:
+    """A title is chosen by strangers: it must not decide how a job ends."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("title", ["Song [/b]", "Song [/]", "[red]Song"])
+    async def test_a_title_with_markup_does_not_stop_the_job(
+        self, title: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = FakeJobStore()
+        executor = JobExecutor(job_store=store, base_path=tmp_path)
+
+        def run(*_args: Any, **_kwargs: Any) -> SyncResult:
+            log = logging.getLogger("yubal.services.download_service")
+            log.info("%s - %s", "Artist", title)
+            return SyncResult(success=True)
+
+        monkeypatch.setattr("yubal_api.services.job_executor.SyncService.run", run)
+        await executor._run_job("test-job", "https://example.com")
+
+        assert store.transitions[-1] == ("test-job", JobStatus.COMPLETED)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("raised", [True, False])
+    async def test_a_job_fails_even_if_its_error_cannot_be_logged(
+        self, raised: bool, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = FakeJobStore()
+        executor = JobExecutor(job_store=store, base_path=tmp_path)
+        when_logged: list[tuple[str, JobStatus]] = []
+
+        def run(*_args: Any, **_kwargs: Any) -> SyncResult:
+            if raised:
+                raise RuntimeError("no such tag: [/b]")
+            return SyncResult(success=False, error="no such tag: [/b]")
+
+        def broken(*_args: Any, **_kwargs: Any) -> None:
+            when_logged.append(store.transitions[-1])
+            raise ValueError("the log is broken")
+
+        monkeypatch.setattr("yubal_api.services.job_executor.SyncService.run", run)
+        for method in ("error", "exception"):
+            monkeypatch.setattr(
+                f"yubal_api.services.job_executor.logger.{method}", broken
+            )
+        with pytest.raises(ValueError, match="the log is broken"):
+            await executor._run_job("test-job", "https://example.com")
+
+        # Already at the first message: the state does not depend on the log
+        assert when_logged[0] == ("test-job", JobStatus.FAILED)
+        assert store.transitions[-1] == ("test-job", JobStatus.FAILED)
+        assert store.released == ["test-job"]

@@ -142,3 +142,20 @@ class TestRunLoop:
             assert scheduler.is_running
         finally:
             await scheduler.stop()
+
+
+@pytest.mark.usefixtures("server_logging")
+def test_a_playlist_title_with_markup_does_not_stop_the_other_syncs(
+    mock_settings: MagicMock,
+) -> None:
+    """The names of the subscriptions follow YouTube, so strangers choose them."""
+    subscriptions = [MagicMock(), MagicMock(), MagicMock()]
+    for subscription, name in zip(
+        subscriptions, ["Mix [/b]", "Second", "Third"], strict=True
+    ):
+        subscription.name = name
+    service, executor = MagicMock(), MagicMock()
+    service.list.return_value = subscriptions
+    executor.create_and_start_job.return_value.id = "0123456789"
+
+    assert len(Scheduler(service, executor, mock_settings).sync_all()) == 3

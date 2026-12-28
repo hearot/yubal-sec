@@ -10,6 +10,7 @@ import typer
 from mediafile import MediaFile, UnreadableFileError
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from yubal.cli.formatting import print_section_header
 
@@ -222,15 +223,15 @@ def print_tag_card(console: Console, tags: dict) -> None:
     basic_table.add_column("Value", overflow="fold")
 
     if basic["title"]:
-        basic_table.add_row("Title", basic["title"])
+        basic_table.add_row("Title", Text(basic["title"]))
     if basic["artist"]:
-        basic_table.add_row("Artist", basic["artist"])
+        basic_table.add_row("Artist", Text(basic["artist"]))
     if basic["artists"] and len(basic["artists"]) > 1:
-        basic_table.add_row("Artists", " / ".join(basic["artists"]))
+        basic_table.add_row("Artists", Text(" / ".join(basic["artists"])))
     if basic["album"]:
-        basic_table.add_row("Album", basic["album"])
+        basic_table.add_row("Album", Text(basic["album"]))
     if basic["albumartist"]:
-        basic_table.add_row("Album Artist", basic["albumartist"])
+        basic_table.add_row("Album Artist", Text(basic["albumartist"]))
     if basic["track"] or basic["tracktotal"]:
         track_str = str(basic["track"] or "?")
         if basic["tracktotal"]:
@@ -244,9 +245,9 @@ def print_tag_card(console: Console, tags: dict) -> None:
     if basic["year"]:
         basic_table.add_row("Year", str(basic["year"]))
     if basic["genre"]:
-        basic_table.add_row("Genre", basic["genre"])
+        basic_table.add_row("Genre", Text(basic["genre"]))
     if basic["genres"] and len(basic["genres"]) > 1:
-        basic_table.add_row("Genres", " / ".join(basic["genres"]))
+        basic_table.add_row("Genres", Text(" / ".join(basic["genres"])))
 
     console.print()
     console.print(basic_table)
@@ -277,7 +278,7 @@ def print_tag_card(console: Console, tags: dict) -> None:
         ch_str = "Mono" if ch == 1 else "Stereo" if ch == 2 else f"{ch} channels"
         tech_table.add_row("Channels", ch_str)
     if tech["encoder"]:
-        tech_table.add_row("Encoder", tech["encoder"])
+        tech_table.add_row("Encoder", Text(tech["encoder"]))
 
     console.print()
     console.print(tech_table)
@@ -333,7 +334,7 @@ def print_replaygain_table(console: Console, files_tags: list[dict]) -> None:
         path = Path(tags["path"])
         rg = tags["replaygain"]
         table.add_row(
-            path.name,
+            Text(path.name),
             format_replaygain_value(rg["rg_track_gain"], True),
             format_replaygain_value(rg["rg_track_peak"], False),
             format_replaygain_value(rg["rg_album_gain"], True),
@@ -424,4 +425,4 @@ def tags_cmd(
         console.print()
         console.print("[red]Errors:[/red]")
         for path, error in errors:
-            console.print(f"  [red]- {path}: {error}[/red]")
+            console.print(Text(f"  - {path}: {error}", "red"))

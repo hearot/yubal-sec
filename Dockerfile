@@ -27,7 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/ ./packages/
-RUN uv sync --package yubal-api --no-dev --frozen --no-cache --no-editable
+# Compiled here: the server may not write next to the code when it runs
+RUN uv sync --package yubal-api --no-dev --frozen --no-cache --no-editable \
+    --compile-bytecode
 
 # Final runtime image
 FROM python:3.12.16-slim-trixie
@@ -82,9 +84,11 @@ RUN set -eux \
     && groupadd -g 1000 yubal \
     && useradd -u 1000 -g yubal -d /app -s /sbin/nologin yubal
 
-# Copy built artifacts
-COPY --from=python-builder --chown=yubal:yubal /app/.venv /app/.venv
-COPY --from=web-builder --chown=yubal:yubal /app/web/dist ./web/dist
+# Copy built artifacts. They stay of root, who runs them too: in the entrypoint,
+# and with "docker compose exec yubal yubal-api keys ...". The server must not
+# be able to change them.
+COPY --from=python-builder /app/.venv /app/.venv
+COPY --from=web-builder /app/web/dist ./web/dist
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

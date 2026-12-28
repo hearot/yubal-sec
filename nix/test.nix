@@ -91,11 +91,31 @@ testers.runNixOSTest {
         assert created.startswith("yubal_"), created
         machine.succeed(f"curl --fail -H 'X-API-Key: {created}' {url}/api/jobs")
         machine.succeed("yubal-api keys list | grep 'telegram bot'")
+        # The .env of the folder it is run from is not for this service
+        machine.succeed("mkdir /tmp/elsewhere && echo YUBAL_PORT=none > /tmp/elsewhere/.env")
+        machine.succeed("cd /tmp/elsewhere && yubal-api keys list")
         # Run as root, it left nothing the service cannot write to
         machine.succeed("test -z \"$(find /var/lib/yubal ! -user yubal)\"")
         machine.succeed(f"yubal-api keys revoke {created[:10]}")
         assert status(machine, f"-H 'X-API-Key: {created}' {url}/api/jobs") == "401"
         machine.fail("yubal-api")
+
+    with subtest("the command never opens as root what the service points it to"):
+        # As a compromised server could do: its own database becomes a link.
+        machine.succeed("systemctl stop yubal")
+        machine.succeed("cp -a /var/lib/yubal/config/yubal/yubal.db /root/victim.db; chown root:root /root/victim.db; chmod 600 /root/victim.db")
+        machine.succeed("mv /var/lib/yubal/config/yubal/yubal.db /var/lib/yubal/config/yubal/kept")
+        machine.succeed("ln -s /root/victim.db /var/lib/yubal/config/yubal/yubal.db")
+        before = machine.succeed("sha256sum /root/victim.db")
+        refused = machine.fail("yubal-api keys create intruder 2>&1")
+        # Refused by the file, to the user of the service: root would have
+        # been stopped by yubal itself, had the command still been root there.
+        assert "unable to open database file" in refused, refused
+        assert "not opening it as root" not in refused, refused
+        assert machine.succeed("sha256sum /root/victim.db") == before
+        machine.succeed("mv /var/lib/yubal/config/yubal/kept /var/lib/yubal/config/yubal/yubal.db")
+        machine.succeed("systemctl start yubal")
+        machine.wait_for_open_port(8000)
 
     with subtest("other websites are kept out"):
         assert status(machine, f"{key} -H 'Origin: https://evil.example' {url}/api/jobs") == "403"

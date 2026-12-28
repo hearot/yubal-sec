@@ -4,21 +4,28 @@ Everything here comes from outside (YouTube's metadata, the user's files, the
 network): none of it may write outside the library, nor make a whole job fail.
 """
 
+import io
 import sqlite3
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from conftest import MockYTMusicClient
+from rich.console import Console
+from typer.testing import CliRunner, Result
+from yubal.cli.commands.tags import print_replaygain_table, print_tag_card
+from yubal.cli.formatting import print_tracks, print_unavailable_tracks
+from yubal.cli.main import app
 from yubal.client import YTMusicClient
 from yubal.config import AudioCodec, DownloadConfig
-from yubal.exceptions import CancellationError
+from yubal.exceptions import CancellationError, YubalError
 from yubal.lib.m3u import generate_m3u
 from yubal.models.cancel import CancelToken
-from yubal.models.enums import ContentKind, MatchResult, VideoType
-from yubal.models.track import TrackMetadata
+from yubal.models.enums import ContentKind, MatchResult, SkipReason, VideoType
+from yubal.models.track import TrackMetadata, UnavailableTrack
 from yubal.models.ytmusic import Album, Playlist, PlaylistTrack
 from yubal.services import MetadataExtractorService
 from yubal.services.cache import ExtractionCache
@@ -496,3 +503,159 @@ class TestCoverFetch:
             assert urlopen.call_count == 3
             cache.fetch("https://example.com/b.jpg")
             assert urlopen.call_count == 4
+
+
+def _named_track(title: str, artist: str) -> TrackMetadata:
+    return TrackMetadata(
+        title=title,
+        artists=[artist],
+        album=title,
+        album_artists=[artist],
+        year=title,
+        cover_url=f"https://example.com/{title}",
+        video_type=VideoType.ATV,
+    )
+
+
+def _download_twice(track: TrackMetadata, error: str, tmp_path: Path) -> Result:
+    """Run "yubal download" on two tracks that fail, both with these names."""
+    result = SimpleNamespace(
+        track=track,
+        status=DownloadStatus.FAILED,
+        output_path=tmp_path / track.title,
+        error=error,
+    )
+    service = MagicMock()
+    service.download_playlist.return_value = [
+        SimpleNamespace(
+            phase="downloading",
+            extract_progress=None,
+            download_progress=SimpleNamespace(current=i, total=2, result=result),
+        )
+        for i in (1, 2)
+    ]
+    service.get_result.return_value = SimpleNamespace(
+        success_count=0,
+        skipped_count=0,
+        failed_count=2,
+        download_results=[result, result],
+        m3u_path=tmp_path / f"{track.title}.m3u",
+        cover_path=tmp_path / f"{track.title}.jpg",
+    )
+    with patch(
+        "yubal.cli.commands.download.PlaylistDownloadService", return_value=service
+    ):
+        return CliRunner().invoke(
+            app,
+            ["download", "https://music.youtube.com/playlist?list=x", "music"],
+            env={"COLUMNS": "1000"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("artist", "title"),
+    [("[/b", "x]"), ("x]", "[/b"), ("Foo [red", "blue] Bar"), ("Foo [", "/] Bar")],
+)
+def test_a_tag_split_between_two_names_is_text(
+    artist: str, title: str, tmp_path: Path
+) -> None:
+    """Neither name is a tag, but shown one after the other they make one."""
+    done = _download_twice(_named_track(title, artist), "error", tmp_path)
+    assert done.exit_code == 0, done.output
+    assert done.output.count(f"{artist} - {title}: ") == 4
+
+    shown = io.StringIO()
+    lost = UnavailableTrack(
+        title=artist, artists=[title], reason=SkipReason.NO_VIDEO_ID
+    )
+    print_unavailable_tracks(Console(file=shown, width=200), [lost])
+    assert f"- {artist} by {title} (" in shown.getvalue()
+
+
+@pytest.mark.parametrize("name", ["Song [/b]", "Song [/]", "[red]Song", "Song \\"])
+class TestMarkupInNames:
+    """The command line shows names as they are: Rich must not interpret them."""
+
+    def test_tracks(self, name: str) -> None:
+        shown = io.StringIO()
+        console = Console(file=shown, width=200)
+        lost = UnavailableTrack(
+            title=name, artists=[name], reason=SkipReason.NO_VIDEO_ID
+        )
+        print_tracks(
+            console,
+            [_named_track(name, name)],
+            kind="playlist",
+            title=name,
+            unavailable_tracks=[lost],
+        )
+        # Title, five fields and the cover, then the unavailable track
+        assert shown.getvalue().count(name) == 9
+        # Nor is anything added to protect them from Rich
+        assert f"{name}\\" not in shown.getvalue()
+
+    def test_tags(self, name: str) -> None:
+        shown = io.StringIO()
+        console = Console(file=shown, width=200)
+        file_name = f"{name}.opus".replace("/", "").replace("\\", "")
+        basic = dict.fromkeys(
+            ("title", "artist", "album", "albumartist", "genre"), name
+        ) | {"artists": [name, name], "genres": [name, name]}
+        nothing = ("track", "tracktotal", "disc", "disctotal", "year")
+        technical = ("format", "length", "bitrate", "bitrate_mode", "samplerate")
+        gains = ("track_gain", "track_peak", "album_gain", "album_peak")
+        tags = {
+            "path": file_name,
+            "basic": basic | dict.fromkeys(nothing),
+            "technical": dict.fromkeys((*technical, "bitdepth", "channels"))
+            | {"encoder": name},
+            "replaygain": dict.fromkeys(f"rg_{gain}" for gain in gains)
+            | {"r128_track_gain": None, "r128_album_gain": None},
+            "images": {"count": 0},
+        }
+        print_tag_card(console, tags)
+        # Five fields, two lists of two, and the encoder
+        assert shown.getvalue().replace(file_name, "").count(name) == 10
+        assert f"{name}\\" not in shown.getvalue()
+        print_replaygain_table(console, [tags])
+        assert shown.getvalue().count(file_name) == 2
+
+    def test_download(self, name: str, tmp_path: Path) -> None:
+        """One name must not stop the download of the tracks after it."""
+        done = _download_twice(_named_track(name, name), name, tmp_path)
+        assert done.exit_code == 0, done.output
+        assert done.output.count(f"{name} - {name}: ") == 4
+        for path in (tmp_path / f"{name}.m3u", tmp_path / f"{name}.jpg"):
+            assert str(path) in done.output
+
+    def test_unreadable_files(self, name: str, tmp_path: Path) -> None:
+        """The path is in the error of the "tags" command, twice."""
+        file = tmp_path / f"{name}.opus".replace("/", "").replace("\\", "")
+        file.write_text("not a song")
+        done = CliRunner().invoke(app, ["tags", str(tmp_path)], env={"COLUMNS": "1000"})
+        assert done.exit_code == 0, done.output
+        assert f"- {file}: " in done.output
+        assert done.output.count(file.name) == 2
+
+    @pytest.mark.parametrize(
+        ("error", "shown"),
+        [(RuntimeError, "Unexpected error"), (YubalError, "Error")],
+    )
+    @pytest.mark.parametrize("command", ["meta", "download"])
+    def test_errors(
+        self, name: str, command: str, error: type[Exception], shown: str
+    ) -> None:
+        """The error itself is shown, and not one of Rich about it."""
+        target = {"meta": "YTMusicClient", "download": "PlaylistDownloadService"}
+        with patch(
+            f"yubal.cli.commands.{command}.{target[command]}",
+            side_effect=error(name),
+        ):
+            done = CliRunner().invoke(
+                app,
+                [command, "https://music.youtube.com/playlist?list=x"]
+                + ["music"] * (command == "download"),
+                env={"COLUMNS": "1000"},
+            )
+        assert done.exit_code == 1
+        assert f"{shown}: {name}\n" in done.output

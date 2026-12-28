@@ -10,6 +10,7 @@ yubal-api logout-all           close every session of the web interface
 import argparse
 import logging
 import os
+import stat
 import sys
 from pathlib import Path
 from uuid import UUID
@@ -46,11 +47,26 @@ def _become_owner_of(path: Path) -> None:
     """
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         return
-    existing = next((p for p in (path, *path.parents) if p.exists()), None)
-    if existing is None:
-        return
-    owner = existing.stat()
-    if owner.st_uid == 0:
+    # The server owns these: if compromised, it could put a link to a file of
+    # root there, to have it written by this process.
+    for place in (path, path.parent):
+        if place.is_symlink():
+            print(f"{place} is a link: not opening it as root.", file=sys.stderr)
+            sys.exit(1)
+    # From the top, as who owns a folder can replace what is in it at any time,
+    # and without asking a link who owns its target, unless root made the link.
+    config = path.parents[1]
+    top = next(p for p in (config, *config.parents) if p.exists(follow_symlinks=False))
+    for place in (top, path.parent, path):
+        try:
+            owner = place.lstat()
+            if stat.S_ISLNK(owner.st_mode) and owner.st_uid == 0:
+                owner = place.stat()
+        except FileNotFoundError:
+            return
+        if owner.st_uid != 0:
+            break
+    else:
         return
     try:
         os.setgroups([])
@@ -58,7 +74,20 @@ def _become_owner_of(path: Path) -> None:
         os.setuid(owner.st_uid)
     except OSError as e:
         print(
-            f"Could not switch to the owner of {existing} ({e}): "
+            f"Could not switch to the owner of {place} ({e}): "
+            "run this command as the user yubal runs as.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    # The rest may belong to somebody else, or be behind a link to where this
+    # user may not go: os.path finds nothing there, while Path would raise.
+    folder = next(p for p in path.parents if os.path.lexists(p))
+    if not os.access(folder, os.W_OK | os.X_OK) or (
+        os.path.lexists(path) and not os.access(path, os.R_OK | os.W_OK)
+    ):
+        print(
+            f"{path} is out of reach of the owner of {place} "
+            f"(user {owner.st_uid}): give it the whole folder, or "
             "run this command as the user yubal runs as.",
             file=sys.stderr,
         )

@@ -2,10 +2,12 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from yubal_api.__main__ import _become_owner_of
 from yubal_api.settings import Settings
 
 # Common test paths
@@ -265,3 +267,108 @@ class TestLyricsSettings:
         monkeypatch.setenv("YUBAL_YTMUSIC_LYRICS_FALLBACK", "false")
         settings = Settings()
         assert settings.ytmusic_lyrics_fallback is False
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX users only")
+@pytest.mark.parametrize("link", ["yubal.db", "."])
+def test_the_key_command_does_not_follow_a_link_as_root(
+    link: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server owns this folder: a link there must not choose what root opens."""
+    switched: list[int] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "setgroups", lambda _groups: None)
+    monkeypatch.setattr(os, "setgid", lambda _gid: None)
+    monkeypatch.setattr(os, "setuid", switched.append)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "yubal.db").touch()
+    folder = tmp_path / "yubal"
+    if link == ".":
+        folder.symlink_to(elsewhere)
+    else:
+        folder.mkdir()
+        (folder / link).symlink_to(elsewhere / "yubal.db")
+
+    with pytest.raises(SystemExit):
+        _become_owner_of(folder / "yubal.db")
+    assert switched == []
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX users only")
+@pytest.mark.parametrize(
+    ("server", "linked", "expected"),
+    [
+        (1000, False, [1000]),
+        # The files behind the link are of root, the link is not
+        (1000, True, [1000]),
+        # The server runs as root: there is nobody else to become
+        (0, False, []),
+    ],
+)
+def test_the_key_command_becomes_the_owner_of_the_config_folder(
+    server: int,
+    linked: bool,
+    expected: list[int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whoever owns the folder may replace what is in it, so they decide."""
+    of_root = tmp_path / "root"
+    config = tmp_path / "config"
+    for folder in (of_root, config):
+        (folder / "yubal").mkdir(parents=True)
+        (folder / "yubal" / "yubal.db").touch()
+    if linked:
+        config.rename(tmp_path / "moved")
+        config.symlink_to(of_root)
+
+    def owned(path: Path, *, follow_symlinks: bool = True) -> Any:
+        real = os.stat(path, follow_symlinks=follow_symlinks)
+        folder = os.path.realpath(path.parent)
+        place = os.path.realpath(path) if follow_symlinks else f"{folder}/{path.name}"
+        uid = 0 if place.startswith(os.path.realpath(of_root)) else server
+        return SimpleNamespace(st_mode=real.st_mode, st_uid=uid, st_gid=uid)
+
+    switched: list[int] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "setgroups", lambda _groups: None)
+    monkeypatch.setattr(os, "setgid", lambda _gid: None)
+    monkeypatch.setattr(os, "setuid", switched.append)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "stat", owned)
+        patched.setattr(Path, "lstat", lambda p: owned(p, follow_symlinks=False))
+        _become_owner_of(config / "yubal" / "yubal.db")
+    assert switched == expected
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX users only")
+@pytest.mark.parametrize("closed", ["config", "yubal", "yubal.db"])
+def test_the_key_command_says_when_the_files_are_not_all_of_one_user(
+    closed: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A short message, instead of a traceback of SQLite."""
+    folder = tmp_path / "config"
+    if closed != "config":
+        folder /= "yubal"
+    folder.mkdir(parents=True)
+    if closed == "yubal.db":
+        (folder / closed).touch()
+
+    def owned(path: Path) -> Any:
+        mode = os.lstat(path).st_mode
+        return SimpleNamespace(st_mode=mode, st_uid=1000, st_gid=1000)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "geteuid", lambda: 0)
+        patched.setattr(os, "setgroups", lambda _groups: None)
+        patched.setattr(os, "setgid", lambda _gid: None)
+        patched.setattr(os, "setuid", lambda _uid: None)
+        patched.setattr(os, "access", lambda path, _mode: Path(path).name != closed)
+        patched.setattr(Path, "lstat", owned)
+        with pytest.raises(SystemExit):
+            _become_owner_of(tmp_path / "config" / "yubal" / "yubal.db")
+    assert "run this command as the user yubal runs as" in capsys.readouterr().err

@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 from rich.console import Console
 from rich.progress import Progress
+from rich.text import Text
 
 from yubal.cli.formatting import (
     PROGRESS_COLUMNS,
@@ -115,9 +116,9 @@ def meta_cmd(
 
     except YubalError as e:
         logger.error(str(e))
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(Text(f"Error: {e}", "red"))
         raise typer.Exit(code=1) from e
     except Exception as e:
         logger.exception("Unexpected error")
-        console.print(f"[red]Unexpected error: {e}[/red]")
+        console.print(Text(f"Unexpected error: {e}", "red"))
         raise typer.Exit(code=1) from e
